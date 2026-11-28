@@ -5,10 +5,13 @@ from __future__ import annotations
 
 import argparse
 import base64
+import http.client
 import json
+import os
 import re
 import subprocess
 import tempfile
+import time
 import urllib.error
 import urllib.request
 from collections import defaultdict
@@ -19,6 +22,11 @@ from ocr_punctuation import tilde_candidates
 
 DEFAULT_REVIEW_MODEL = "sec-ocr-review:latest"
 DEFAULT_EXTRACT_MODEL = "deepseek-ocr:latest"
+OLLAMA_RETRY_DELAYS = (2, 5, 15, 30)
+
+
+class OllamaRequestError(RuntimeError):
+    """An Ollama failure that can be shown without a Python traceback."""
 
 
 def parse_args() -> argparse.Namespace:
@@ -84,12 +92,28 @@ def ollama_chat(
         data=json.dumps(payload).encode(),
         headers={"Content-Type": "application/json"},
     )
-    try:
-        with urllib.request.urlopen(request, timeout=1800) as response:
-            result = json.load(response)
-    except urllib.error.URLError as error:
-        raise RuntimeError(f"Ollama request failed for {model}: {error}") from error
-    return result["message"]["content"]
+    for attempt in range(len(OLLAMA_RETRY_DELAYS) + 1):
+        try:
+            with urllib.request.urlopen(request, timeout=1800) as response:
+                result = json.load(response)
+            return result["message"]["content"]
+        except urllib.error.HTTPError as error:
+            error.close()
+            if error.code not in (502, 503, 504):
+                raise OllamaRequestError(f"Ollama returned HTTP {error.code} for {model}: {error.reason}") from error
+            failure = error
+        except (ConnectionError, TimeoutError, http.client.IncompleteRead) as error:
+            failure = error
+        except urllib.error.URLError as error:
+            if not isinstance(error.reason, (ConnectionError, TimeoutError)):
+                raise OllamaRequestError(f"Ollama request failed for {model}: {error.reason}") from error
+            failure = error.reason
+
+        if attempt == len(OLLAMA_RETRY_DELAYS):
+            raise OllamaRequestError(f"Ollama lost the connection while running {model}: {failure}")
+        delay = OLLAMA_RETRY_DELAYS[attempt]
+        print(f"PDF_MAGIC_OLLAMA_RETRY {model}. Retrying in {delay}s…", flush=True)
+        time.sleep(delay)
 
 
 def render_page(pdf: Path, page: int, output: Path, dpi: int) -> bytes:
@@ -186,13 +210,13 @@ def decision_schema(block_ids: list[str]) -> dict[str, object]:
     }
 
 
-def review_page(
+def review_blocks(
     args: argparse.Namespace,
     image: bytes,
     page: int,
     blocks: list[dict[str, object]],
     visual_text: str,
-) -> dict[str, object]:
+) -> list[dict[str, object]] | None:
     compact_blocks = [
         {
             "id": block["id"],
@@ -243,54 +267,84 @@ Blocks:
 {json.dumps(compact_blocks, ensure_ascii=False, separators=(',', ':'))}
 """
     expected = [str(block["id"]) for block in blocks]
-    schema = decision_schema(expected)
-    result: dict[str, object] | None = None
-    for attempt in range(2):
-        attempt_prompt = prompt
-        if attempt:
-            attempt_prompt += (
-                "\nYour previous response omitted or duplicated block IDs. Return each "
-                "listed ID exactly once."
-            )
-        raw = ollama_chat(
-            args.endpoint,
-            args.review_model,
-            attempt_prompt,
-            image,
-            schema,
-        )
-        try:
-            candidate = json.loads(raw)
-        except json.JSONDecodeError:
-            if attempt == 0:
-                continue
-            raise ValueError(f"page {page}: model returned malformed JSON twice")
-        received = [
-            decision.get("id") for decision in candidate.get("decisions", [])
-        ]
-        if len(received) == len(expected) and set(received) == set(expected):
-            by_id = {decision["id"]: decision for decision in candidate["decisions"]}
-            candidate["decisions"] = [by_id[block_id] for block_id in expected]
-            result = candidate
-            break
-    if result is None:
-        raise ValueError(f"page {page}: model returned incomplete or duplicate block IDs")
+    raw = ollama_chat(args.endpoint, args.review_model, prompt, image, decision_schema(expected))
+    if not isinstance(raw, str):
+        return None
+    raw = raw.strip()
+    fence = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", raw, re.IGNORECASE | re.DOTALL)
+    try:
+        candidate = json.loads(fence[1] if fence else raw)
+    except json.JSONDecodeError:
+        return None
+    decisions = candidate.get("decisions") if isinstance(candidate, dict) else None
+    if not isinstance(decisions, list) or len(decisions) != len(expected):
+        return None
+    by_id = {}
+    for decision in decisions:
+        block_id = decision.get("id") if isinstance(decision, dict) else None
+        if not isinstance(block_id, str) or block_id not in expected or block_id in by_id:
+            return None
+        confidence = decision.get("confidence")
+        if (
+            not isinstance(decision.get("type"), str)
+            or not isinstance(decision.get("text"), str)
+            or type(confidence) not in (int, float)
+            or not 0 <= confidence <= 1
+        ):
+            return None
+        by_id[block_id] = decision
+    return [by_id[block_id] for block_id in expected]
+
+
+def review_page(
+    args: argparse.Namespace,
+    image: bytes,
+    page: int,
+    blocks: list[dict[str, object]],
+    visual_text: str,
+) -> dict[str, object]:
+    decisions = []
+    unreviewed = []
+
+    def review_batch(batch: list[dict[str, object]], remaining_splits: int) -> None:
+        reviewed = review_blocks(args, image, page, batch, visual_text)
+        if reviewed is None and len(blocks) == 1:
+            reviewed = review_blocks(args, image, page, batch, visual_text)
+        if reviewed is not None:
+            decisions.extend(reviewed)
+        elif remaining_splits and len(batch) > 1:
+            middle = len(batch) // 2
+            review_batch(batch[:middle], remaining_splits - 1)
+            review_batch(batch[middle:], remaining_splits - 1)
+        else:
+            unreviewed.extend(block["id"] for block in batch)
+
+    review_batch(blocks, remaining_splits=2)
+    if unreviewed:
+        print(f"Page {page}: retained existing OCR for {len(unreviewed)} blocks without a valid model review.", flush=True)
     return {
         "page": page,
         "extract_model": None if args.skip_extractor else args.extract_model,
         "review_model": args.review_model,
-        "decisions": result["decisions"],
+        "decisions": decisions,
+        "unreviewed_block_ids": unreviewed,
     }
 
 
 def completed_pages(path: Path) -> set[int]:
     if not path.exists():
         return set()
-    return {
-        int(json.loads(line)["page"])
-        for line in path.read_text().splitlines()
-        if line.strip()
-    }
+    pages = set()
+    offset = 0
+    with path.open("r+b") as checkpoint:
+        for line in checkpoint:
+            if not line.endswith(b"\n"):
+                checkpoint.truncate(offset)
+                break
+            if line.strip():
+                pages.add(int(json.loads(line)["page"]))
+            offset += len(line)
+    return pages
 
 
 def main() -> int:
@@ -307,6 +361,8 @@ def main() -> int:
     maximum_page = max(by_page, default=int(report["pages"]))
     pages = selected_pages(args.pages, maximum_page)
     done = completed_pages(args.output) if args.resume else set()
+    if done:
+        print(f"Reviewed page {max(done)}/{report['pages']}", flush=True)
 
     with tempfile.TemporaryDirectory(prefix="ollama-ocr-review-") as temporary:
         image_path = Path(temporary) / "page.png"
@@ -315,10 +371,14 @@ def main() -> int:
                 if page in done or not by_page.get(page):
                     continue
                 image = render_page(args.pdf, page, image_path, args.dpi)
-                visual_text = extract_visual_text(args, image, page)
-                record = review_page(args, image, page, by_page[page], visual_text)
+                try:
+                    visual_text = extract_visual_text(args, image, page)
+                    record = review_page(args, image, page, by_page[page], visual_text)
+                except OllamaRequestError as error:
+                    raise SystemExit(f"Page {page}: {error}. Completed page reviews were saved.") from None
                 output.write(json.dumps(record, ensure_ascii=False) + "\n")
                 output.flush()
+                os.fsync(output.fileno())
                 print(f"Reviewed page {page}/{report['pages']}")
     return 0
 
