@@ -6,17 +6,19 @@ on:
     paths:
       - "web/**"
       - "package.json"
-      - "tests/*.test.js"
+      - "tests/web/**"
       - "Launch PDF Magic.command"
       - "serve.py"
+      - "tests/server.py"
       - ".github/workflows/frontend-ui.yml"
   pull_request:
     paths:
       - "web/**"
       - "package.json"
-      - "tests/*.test.js"
+      - "tests/web/**"
       - "Launch PDF Magic.command"
       - "serve.py"
+      - "tests/server.py"
       - ".github/workflows/frontend-ui.yml"
 
 jobs:
@@ -30,4 +32,4 @@ jobs:
       - name: Run frontend unit tests and validate the Mac launcher
         run: npm test
       - name: Test local file upload server
-        run: python3 -m unittest discover -s tests -p 'test_local_server.py' -v
+        run: python3 tests/server.py -v

@@ -30,11 +30,11 @@ export const compression = {
     const input = shellQuote(requireValue(values, "input", "Input PDF"));
     const output = shellQuote(requireValue(values, "output", "Output PDF"));
     if (values.mode === "compression-only") {
-      const parts = ["python3", "compress-pdf-images.py", input, output];
+      const parts = ["python3", "compression/images.py", input, output];
       optionalFlag(parts, "--report", values.report);
       return command(parts);
     }
-    const parts = ["./compress-and-tag-ocr-pdf.sh", input, output, shellQuote(values.review)];
+    const parts = ["./compression/tagged.sh", input, output, shellQuote(values.review)];
     optionalFlag(parts, "--description", values.description);
     optionalFlag(parts, "--tags", values.keywords);
     return command(parts);

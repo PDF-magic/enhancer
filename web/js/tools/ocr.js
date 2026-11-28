@@ -21,7 +21,7 @@ export const ocr = {
   ],
   build(values) {
     const input = requireValue(values, "input", "Source PDF");
-    const parts = ["./ocr-scanned-pdf.sh", shellQuote(input), shellQuote(values.output)];
+    const parts = ["./ocr/scan.sh", shellQuote(input), shellQuote(values.output)];
     for (const field of ["title", "author", "description", "keywords", "publisher", "rights", "language", "identifier"]) {
       optionalFlag(parts, `--${field}`, values[field]);
     }

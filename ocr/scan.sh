@@ -4,7 +4,7 @@ set -euo pipefail
 
 usage() {
     cat <<'EOF'
-Usage: ./ocr-scanned-pdf.sh INPUT.pdf [OUTPUT.pdf] [--skip-text|--force-ocr] [--ai-review] [--extract-model MODEL] [--review-model MODEL] [metadata options]
+Usage: ./ocr/scan.sh INPUT.pdf [OUTPUT.pdf] [--skip-text|--force-ocr] [--ai-review] [--extract-model MODEL] [--review-model MODEL] [metadata options]
 
 Create a searchable, tagged PDF from an English-language scanned PDF. If
 OUTPUT.pdf is omitted, the output is written beside the input as
@@ -112,7 +112,8 @@ if "$ai_review" && [[ -e "$review_report" ]]; then
 fi
 
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-tagger="$script_dir/tag-ocr-pdf.py"
+repo_dir=$(CDPATH= cd -- "$script_dir/.." && pwd)
+tagger="$script_dir/tag.py"
 
 if [[ ! -f "$tagger" ]]; then
     printf 'PDF tagging script not found: %s\n' "$tagger" >&2
@@ -129,11 +130,11 @@ done
 
 # Prefer the Enhancer's own isolated Python dependencies when installed.
 # Keep the prior interpreter discovery for existing standalone installations.
-venv_python="$script_dir/.venv/bin/python"
+venv_python="$repo_dir/.venv/bin/python"
 if [[ -e "$venv_python" || -L "$venv_python" ]]; then
     if [[ ! -x "$venv_python" ]] || ! "$venv_python" -c 'import pikepdf' >/dev/null 2>&1; then
         printf 'PDF Enhancer virtual environment needs repair: %s\n' "$venv_python" >&2
-        printf 'Run %s/setup-python-env.sh to install its dependencies.\n' "$script_dir" >&2
+        printf 'Run %s/setup/python.sh to install its dependencies.\n' "$repo_dir" >&2
         exit 1
     fi
     tagger_python=("$venv_python")
@@ -150,7 +151,7 @@ else
     fi
     if (( ${#tagger_python[@]} == 0 )) || \
         ! "${tagger_python[@]}" -c 'import pikepdf' >/dev/null 2>&1; then
-        printf 'No Python with pikepdf found; run %s/setup-python-env.sh.\n' "$script_dir" >&2
+        printf 'No Python with pikepdf found; run %s/setup/python.sh.\n' "$repo_dir" >&2
         exit 1
     fi
 fi
@@ -218,7 +219,7 @@ fi
 
 if "$ai_review"; then
     printf 'PDF_MAGIC_PROGRESS review %s\n' "$input_pages"
-    "${tagger_python[@]}" "$script_dir/ollama-review-ocr.py" \
+    "${tagger_python[@]}" "$script_dir/review.py" \
         "$tagged_output" "$initial_report" "$review_report" ${resume_review[@]+"${resume_review[@]}"} ${review_options[@]+"${review_options[@]}"}
     reviewed_output="$tagging_dir/reviewed.pdf"
     printf 'PDF_MAGIC_PROGRESS finalizing\n'

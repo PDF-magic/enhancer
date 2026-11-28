@@ -9,14 +9,15 @@ import tempfile
 import unittest
 
 
-SCRIPT = Path(__file__).resolve().parents[1] / "ocr-scanned-pdf.sh"
+SCRIPT = Path(__file__).resolve().parents[2] / "ocr" / "scan.sh"
 
 
 class OcrShellStartupTests(unittest.TestCase):
     def test_interrupted_review_reuses_ocr_and_saved_pages(self):
         with tempfile.TemporaryDirectory() as folder:
             directory = Path(folder)
-            script = directory / SCRIPT.name
+            script = directory / "ocr" / SCRIPT.name
+            script.parent.mkdir()
             script.write_bytes(SCRIPT.read_bytes())
             source = directory / "source.pdf"
             source.write_bytes(b"%PDF-1.7\noriginal")
@@ -36,13 +37,13 @@ class OcrShellStartupTests(unittest.TestCase):
                 shim = commands / name
                 shim.write_text(code)
                 shim.chmod(0o755)
-            (directory / "tag-ocr-pdf.py").write_text(
+            (script.parent / "tag.py").write_text(
                 "import pathlib, shutil, sys\n"
                 "shutil.copyfile(sys.argv[1], sys.argv[2])\n"
                 "report = pathlib.Path(sys.argv[sys.argv.index('--report') + 1])\n"
                 "report.write_text('{\"blocks\":[{\"type\":\"body\",\"text\":\"content\"}]}')\n"
             )
-            (directory / "ollama-review-ocr.py").write_text(
+            (script.parent / "review.py").write_text(
                 "from pathlib import Path\n"
                 "import sys\n"
                 "assert sys.argv[4:] == ['--resume', '--extract-model', 'custom-ocr:latest', '--review-model', 'custom-review:latest']\n"
@@ -107,9 +108,10 @@ class OcrShellStartupTests(unittest.TestCase):
     def test_project_venv_wins_over_python_on_path(self):
         with tempfile.TemporaryDirectory() as folder:
             directory = Path(folder)
-            script = directory / "ocr-scanned-pdf.sh"
+            script = directory / "ocr" / "scan.sh"
+            script.parent.mkdir()
             script.write_bytes(SCRIPT.read_bytes())
-            (directory / "tag-ocr-pdf.py").write_text("# placeholder\n")
+            (script.parent / "tag.py").write_text("# placeholder\n")
             venv = directory / ".venv" / "bin"
             venv.mkdir(parents=True)
             venv_python = venv / "python"
@@ -147,9 +149,10 @@ class OcrShellStartupTests(unittest.TestCase):
     def test_incomplete_project_venv_fails_without_falling_back_to_system_python(self):
         with tempfile.TemporaryDirectory() as folder:
             directory = Path(folder)
-            script = directory / "ocr-scanned-pdf.sh"
+            script = directory / "ocr" / "scan.sh"
+            script.parent.mkdir()
             script.write_bytes(SCRIPT.read_bytes())
-            (directory / "tag-ocr-pdf.py").write_text("# placeholder\n")
+            (script.parent / "tag.py").write_text("# placeholder\n")
             venv = directory / ".venv" / "bin"
             venv.mkdir(parents=True)
             executable = venv / "python"
@@ -169,7 +172,7 @@ class OcrShellStartupTests(unittest.TestCase):
                 env=env, capture_output=True, text=True,
             )
             self.assertNotEqual(result.returncode, 0)
-            self.assertIn("setup-python-env.sh", result.stderr)
+            self.assertIn("setup/python.sh", result.stderr)
 
 if __name__ == "__main__":
     unittest.main()

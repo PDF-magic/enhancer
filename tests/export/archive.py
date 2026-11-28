@@ -10,7 +10,7 @@ from PIL import Image
 from playwright.sync_api import sync_playwright
 
 spec = importlib.util.spec_from_file_location(
-    "archive_exporter", Path(__file__).resolve().parents[1] / "export-archive-book.py")
+    "archive_exporter", Path(__file__).resolve().parents[2] / "export/archive.py")
 exporter = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(exporter)
 

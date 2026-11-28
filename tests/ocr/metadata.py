@@ -7,10 +7,10 @@ from unittest.mock import patch
 
 import pikepdf
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import pdf_metadata as metadata
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from ocr import metadata
 
-spec = importlib.util.spec_from_file_location("metadata_tagger", Path(__file__).resolve().parents[1] / "tag-ocr-pdf.py")
+spec = importlib.util.spec_from_file_location("metadata_tagger", Path(__file__).resolve().parents[2] / "ocr/tag.py")
 tagger = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = tagger
 spec.loader.exec_module(tagger)

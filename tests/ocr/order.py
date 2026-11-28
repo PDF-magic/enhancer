@@ -6,8 +6,8 @@ from dataclasses import dataclass
 from types import SimpleNamespace
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from reading_order import (
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from ocr.order import (
     reconstruct_reading_order, group_native_runs, reorder_safe_text_units, crosses_column_gutter,
 )
 

@@ -6,8 +6,8 @@ import sys
 import tempfile
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from ocr_dates import normalize_ocr_dates
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from ocr.dates import normalize_ocr_dates
 
 
 class OcrDateTests(unittest.TestCase):
@@ -53,7 +53,7 @@ class OcrDateTests(unittest.TestCase):
     def test_tagger_corrects_pdf_actualtext_and_audits_without_rewriting_source(self):
         import pikepdf
         spec = importlib.util.spec_from_file_location(
-            "ocr_date_tagger", Path(__file__).resolve().parents[1] / "tag-ocr-pdf.py")
+            "ocr_date_tagger", Path(__file__).resolve().parents[2] / "ocr/tag.py")
         tagger = importlib.util.module_from_spec(spec)
         sys.modules[spec.name] = tagger
         spec.loader.exec_module(tagger)
