@@ -14,7 +14,7 @@ fi
 ollama pull deepseek-ocr:latest
 ollama pull qwen3-vl:32b-instruct-q4_K_M
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-ollama create sec-ocr-review -f "$script_dir/ollama/Modelfile.sec-ocr-review"
+ollama create sec-ocr-review -f "$script_dir/../ollama/Modelfile.sec-ocr-review"
 
 printf '%s\n' 'Installed the local OCR review models:'
 ollama list | grep -E '^(deepseek-ocr|qwen3-vl:32b-instruct-q4_K_M|sec-ocr-review)' || true

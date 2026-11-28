@@ -22,10 +22,12 @@ from typing import Iterable
 import pikepdf
 from pikepdf import Array, Dictionary, Name, Operator, String
 
-from pdf_metadata import apply_metadata, choose_source_url, local_user_name, source_details, visible_creator
-from ocr_punctuation import tilde_change_warning
-from ocr_dates import normalize_ocr_dates
-from reading_order import (
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from ocr.metadata import apply_metadata, choose_source_url, local_user_name, source_details, visible_creator
+from ocr.punctuation import tilde_change_warning
+from ocr.dates import normalize_ocr_dates
+from ocr.order import (
     group_native_runs, reconstruct_reading_order,
     reorder_safe_text_units, order_changes, crosses_column_gutter,
 )
@@ -100,7 +102,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--review",
         type=Path,
-        help="optional Ollama JSON/JSONL decisions produced by ollama-review-ocr.py",
+        help="optional Ollama JSON/JSONL decisions produced by ocr/review.py",
     )
     parser.add_argument("--source-url", default="", help="original document URL to retain as pdfmagic:href")
     for field in ("title", "author", "description", "keywords", "publisher", "rights", "language", "identifier"):

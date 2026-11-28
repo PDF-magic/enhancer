@@ -10,6 +10,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.error
@@ -17,7 +18,9 @@ import urllib.request
 from collections import defaultdict
 from pathlib import Path
 
-from ocr_punctuation import tilde_candidates
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from ocr.punctuation import tilde_candidates
 
 
 DEFAULT_REVIEW_MODEL = "sec-ocr-review:latest"

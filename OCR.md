@@ -8,10 +8,10 @@ compressed derivatives of scanned PDFs without replacing the source.
 Install the Enhancer's isolated Python dependencies once:
 
 ```sh
-./setup-python-env.sh
+./setup/python.sh
 ```
 
-This creates `.venv/` beside the Enhancer scripts with `pikepdf` and Pillow.
+This creates `.venv/` at the repository root with `pikepdf` and Pillow.
 The OCR and compression scripts prefer `.venv/bin/python` for tagging, local AI
 review, and metadata helpers. Existing standalone installations without this
 environment can still use Python with the required packages, including the
@@ -19,7 +19,7 @@ interpreter bundled with OCRmyPDF. An incomplete project venv produces an error
 instead of silently using an unrelated global interpreter.
 
 The browser viewer's native-host installer also initializes this environment
-when an Enhancer checkout supplies `setup-python-env.sh`. OCRmyPDF and qpdf
+when an Enhancer checkout supplies `setup/python.sh`. OCRmyPDF and qpdf
 remain separate system executables, typically installed using Homebrew.
 
 ## Create searchable OCR
@@ -28,14 +28,14 @@ Run the OCR, paragraph grouping, table-block classification, and heading
 tagging without replacing the source:
 
 ```sh
-./ocr-scanned-pdf.sh SOURCE.pdf NEW-OCR.pdf
+./ocr/scan.sh SOURCE.pdf NEW-OCR.pdf
 ```
 
 To rebuild every page's text, including pages with existing OCR or digital text,
 and apply the local AI review in one run:
 
 ```sh
-./ocr-scanned-pdf.sh SOURCE.pdf NEW-AI-OCR.pdf --force-ocr --ai-review
+./ocr/scan.sh SOURCE.pdf NEW-AI-OCR.pdf --force-ocr --ai-review
 ```
 
 To use different locally installed Ollama models for the two stages, add
@@ -54,7 +54,7 @@ not reused from the viewer's enhancement cache.
 Optionally add or override descriptive metadata while enhancing:
 
 ```sh
-./ocr-scanned-pdf.sh SOURCE.pdf NEW-OCR.pdf \
+./ocr/scan.sh SOURCE.pdf NEW-OCR.pdf \
   --title "Example Title" \
   --description "A summary of the document" \
   --tags "finance, investing" \
@@ -84,7 +84,7 @@ bookmarks use the AI-reviewed heading text and levels when AI review is enabled.
 To rebuild paragraph copy text in an already tagged PDF, use:
 
 ```sh
-python3 tag-ocr-pdf.py TAGGED.pdf RETAGGED.pdf --retag
+python3 ocr/tag.py TAGGED.pdf RETAGGED.pdf --retag
 ```
 
 This replaces text structure tags and paragraph `/ActualText`, preserves existing
@@ -97,7 +97,7 @@ Create a new losslessly optimized derivative, then apply the same structure
 tags:
 
 ```sh
-./compress-and-tag-ocr-pdf.sh EXISTING-OCR.pdf NEW-COMPACT.pdf
+./compression/tagged.sh EXISTING-OCR.pdf NEW-COMPACT.pdf
 ```
 
 The source is never edited. A compression report records byte counts and the
@@ -114,7 +114,7 @@ image encoding.
 Install the two Ollama models selected for a 48 GB Apple Silicon Mac:
 
 ```sh
-./setup-ollama-ocr.sh
+./setup/ollama.sh
 ```
 
 Setup also creates `sec-ocr-review`, a local custom model that embeds the
@@ -124,7 +124,7 @@ Review all page images and initial blocks. The output is JSONL so an interrupted
 long run can resume without losing completed pages:
 
 ```sh
-./ollama-review-ocr.py \
+./ocr/review.py \
   INITIAL-TAGGED.pdf \
   INITIAL-TAGGED.tagging.json \
   REVIEW-v1.jsonl
@@ -136,7 +136,7 @@ Resume an interrupted review with `--resume`. Test a page range first with
 Apply the review while creating another new compressed version:
 
 ```sh
-./compress-and-tag-ocr-pdf.sh \
+./compression/tagged.sh \
   EXISTING-UNTAGGED-OCR.pdf \
   NEW-AI-REVIEWED-COMPACT.pdf \
   REVIEW-v1.jsonl

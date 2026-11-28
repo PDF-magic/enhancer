@@ -8,10 +8,10 @@ import unittest
 import pikepdf
 
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 spec = importlib.util.spec_from_file_location(
-    "tag_ocr_pdf", Path(__file__).resolve().parents[1] / "tag-ocr-pdf.py"
+    "tag_ocr_pdf", Path(__file__).resolve().parents[2] / "ocr/tag.py"
 )
 tagger = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = tagger

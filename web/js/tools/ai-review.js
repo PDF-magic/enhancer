@@ -19,7 +19,7 @@ export const aiReview = {
   build(values) {
     const parts = [
       "python3",
-      "ollama-review-ocr.py",
+      "ocr/review.py",
       shellQuote(requireValue(values, "pdf", "OCR PDF")),
       shellQuote(requireValue(values, "report", "Tagging report")),
       shellQuote(requireValue(values, "output", "Review output")),

@@ -10,12 +10,12 @@ from urllib.error import HTTPError, URLError
 from unittest.mock import patch
 from types import SimpleNamespace
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from ocr_punctuation import tilde_candidates, tilde_change_warning
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from ocr.punctuation import tilde_candidates, tilde_change_warning
 
 
 def load_script(name, filename):
-    spec = importlib.util.spec_from_file_location(name, Path(__file__).resolve().parents[1] / filename)
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).resolve().parents[2] / filename)
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
     spec.loader.exec_module(module)
@@ -35,7 +35,7 @@ def decision(text=STA_TEXT):
 
 class PunctuationTests(unittest.TestCase):
     def test_ollama_retries_dropped_connections_and_server_restart(self):
-        reviewer = load_script("punctuation_reviewer", "ollama-review-ocr.py")
+        reviewer = load_script("punctuation_reviewer", "ocr/review.py")
         responses = [RemoteDisconnected(), URLError(ConnectionRefusedError()),
                      BytesIO(b'{"message":{"content":"reviewed"}}')]
         with patch.object(reviewer.urllib.request, "urlopen", side_effect=responses) as send, \
@@ -45,7 +45,7 @@ class PunctuationTests(unittest.TestCase):
         self.assertEqual([call.args[0] for call in wait.call_args_list], [2, 5])
 
     def test_ollama_reports_an_http_model_error_without_retrying(self):
-        reviewer = load_script("punctuation_reviewer", "ollama-review-ocr.py")
+        reviewer = load_script("punctuation_reviewer", "ocr/review.py")
         error = HTTPError("http://localhost/chat", 404, "Not Found", {}, None)
         with patch.object(reviewer.urllib.request, "urlopen", side_effect=error) as send:
             with self.assertRaisesRegex(reviewer.OllamaRequestError, "HTTP 404 for model"):
@@ -53,7 +53,7 @@ class PunctuationTests(unittest.TestCase):
         send.assert_called_once()
 
     def test_resume_discards_only_an_interrupted_checkpoint_record(self):
-        reviewer = load_script("punctuation_reviewer", "ollama-review-ocr.py")
+        reviewer = load_script("punctuation_reviewer", "ocr/review.py")
         with tempfile.TemporaryDirectory() as folder:
             checkpoint = Path(folder) / "review.jsonl"
             saved = b'{"page":1}\n{"page":3}\n'
@@ -92,7 +92,7 @@ class PunctuationTests(unittest.TestCase):
         self.assertIsNone(tilde_change_warning(source, source, {}))
 
     def test_review_prompt_includes_candidates_and_evidence_contract(self):
-        reviewer = load_script("punctuation_reviewer", "ollama-review-ocr.py")
+        reviewer = load_script("punctuation_reviewer", "ocr/review.py")
         block = {"id": "p0001-b0001", "type": "body", "text": STA_TEXT,
                  "protected_tokens": [], "position": {}}
         with patch.object(reviewer, "ollama_chat", return_value=json.dumps({"decisions": [decision()]})) as chat:
@@ -102,7 +102,7 @@ class PunctuationTests(unittest.TestCase):
         self.assertIn("tilde_corrections", chat.call_args.args[4]["properties"]["decisions"]["items"]["required"])
 
     def test_bad_page_review_keeps_valid_batches_and_preserves_unreviewed_ocr(self):
-        reviewer = load_script("punctuation_reviewer", "ollama-review-ocr.py")
+        reviewer = load_script("punctuation_reviewer", "ocr/review.py")
         args = SimpleNamespace(endpoint="unused", review_model="test", extract_model="test", skip_extractor=True)
         blocks = [
             {"id": f"p0001-b{index:04d}", "type": "body", "text": STA_TEXT,
@@ -119,7 +119,7 @@ class PunctuationTests(unittest.TestCase):
 
     def test_tagger_writes_corrected_actualtext_without_changing_drawing(self):
         import pikepdf
-        tagger = load_script("punctuation_tagger", "tag-ocr-pdf.py")
+        tagger = load_script("punctuation_tagger", "ocr/tag.py")
         with tempfile.TemporaryDirectory() as folder:
             source, output, report = (Path(folder) / name for name in ("source.pdf", "output.pdf", "report.json"))
             text = "DTC is a self~regulatory organization."

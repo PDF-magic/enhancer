@@ -1,7 +1,7 @@
 """Full-document regression for --retag; run on macOS with the book available.
 
 PDF_MAGIC_BOOK=/Users/GitHub/JFWooten4/JFWooten4/static/book.pdf \
-    python3 -m pytest -q tests/test_reading_order_pdf.py
+    python3 -m pytest -q tests/ocr/reading-order-pdf.py
 
 This creates only temporary output files. It never replaces the original book.
 Preview drag selection is deliberately a separate manual acceptance test.
@@ -20,7 +20,7 @@ import pytest
 
 fitz = pytest.importorskip('fitz')
 BOOK = os.environ.get('PDF_MAGIC_BOOK', '')
-TAGGER = Path(__file__).resolve().parents[1] / 'tag-ocr-pdf.py'
+TAGGER = Path(__file__).resolve().parents[2] / 'ocr/tag.py'
 
 
 def _layout(page):

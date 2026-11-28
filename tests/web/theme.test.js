@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { oppositeTheme, resolveTheme } from "../web/js/theme.js";
+import { oppositeTheme, resolveTheme } from "../../web/js/theme.js";
 
 test("theme follows system preference until explicitly overridden", () => {
   assert.equal(resolveTheme(null, true), "dark");

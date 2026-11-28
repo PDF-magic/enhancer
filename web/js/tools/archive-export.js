@@ -39,7 +39,7 @@ export const archiveExport = {
     const start = positiveInteger(values.start, "First scan");
     const end = positiveInteger(values.end, "Last scan");
     if (end != null && end < (start ?? 1)) throw new Error("Last scan must be at least the first scan.");
-    const parts = ["python3", "export-archive-book.py", shellQuote(id)];
+    const parts = ["python3", "export/archive.py", shellQuote(id)];
     optionalFlag(parts, "--output-dir", values.outputDir);
     optionalFlag(parts, "--output-pdf", values.outputPdf);
     if (start != null) parts.push("--start", String(start));
