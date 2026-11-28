@@ -38,6 +38,11 @@ and apply the local AI review in one run:
 ./ocr-scanned-pdf.sh SOURCE.pdf NEW-AI-OCR.pdf --force-ocr --ai-review
 ```
 
+To use different locally installed Ollama models for the two stages, add
+`--extract-model MODEL` and `--review-model MODEL` to the same command. Both
+models must support the image input and output format expected by their stage.
+The default models are unchanged when the options are omitted.
+
 This is the workflow used by the viewer's Enhance button. Force OCR rasterizes
 pages and replaces existing text in the new copy; the source remains unchanged.
 The AI pass reviews all pages with recognized blocks, applies reviewed text and

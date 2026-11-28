@@ -4,7 +4,7 @@ set -euo pipefail
 
 usage() {
     cat <<'EOF'
-Usage: ./ocr-scanned-pdf.sh INPUT.pdf [OUTPUT.pdf] [--skip-text|--force-ocr] [--ai-review] [metadata options]
+Usage: ./ocr-scanned-pdf.sh INPUT.pdf [OUTPUT.pdf] [--skip-text|--force-ocr] [--ai-review] [--extract-model MODEL] [--review-model MODEL] [metadata options]
 
 Create a searchable, tagged PDF from an English-language scanned PDF. If
 OUTPUT.pdf is omitted, the output is written beside the input as
@@ -13,7 +13,8 @@ written beside the output for searching and review. OCR lines are grouped into
 logical paragraphs, and likely section headings are tagged as H1 or H2.
 Use --skip-text for mixed documents to preserve pages that already have text.
 Use --force-ocr to replace the text layer on every page, including existing OCR.
-Use --ai-review to apply the local DeepSeek and SEC OCR review models afterward.
+Use --ai-review to apply local Ollama OCR extraction and review afterward.
+Use --extract-model and --review-model to override the default Ollama models.
 Use --source-url URL to preserve the original document link in PDF metadata.
 Add optional --title, --author, --description, --tags (or --keywords),
 --publisher, --rights, --language, and --identifier values during enhancement.
@@ -37,6 +38,7 @@ if [[ $# -gt 0 && "$1" != --* ]]; then
 fi
 ocr_options=()
 metadata_options=()
+review_options=()
 ocr_mode=""
 ai_review=false
 while [[ $# -gt 0 ]]; do
@@ -50,6 +52,14 @@ while [[ $# -gt 0 ]]; do
             ocr_options+=("$1")
             ;;
         --ai-review) ai_review=true ;;
+        --extract-model|--review-model)
+            if [[ $# -lt 2 || -z "$2" || "$2" == --* ]]; then
+                printf "Provide a model after %s.\n" "$1" >&2
+                exit 2
+            fi
+            review_options+=("$1" "$2")
+            shift
+            ;;
         --source-url)
             if [[ $# -lt 2 || -z "$2" || "$2" == --* ]]; then
                 printf 'Provide a URL after --source-url.\n' >&2
@@ -209,7 +219,7 @@ fi
 if "$ai_review"; then
     printf 'PDF_MAGIC_PROGRESS review %s\n' "$input_pages"
     "${tagger_python[@]}" "$script_dir/ollama-review-ocr.py" \
-        "$tagged_output" "$initial_report" "$review_report" ${resume_review[@]+"${resume_review[@]}"}
+        "$tagged_output" "$initial_report" "$review_report" ${resume_review[@]+"${resume_review[@]}"} ${review_options[@]+"${review_options[@]}"}
     reviewed_output="$tagging_dir/reviewed.pdf"
     printf 'PDF_MAGIC_PROGRESS finalizing\n'
     "${tagger_python[@]}" "$tagger" \
