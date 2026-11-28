@@ -1,4 +1,5 @@
 import importlib.util
+import json
 from http.client import RemoteDisconnected
 from io import BytesIO
 from pathlib import Path
@@ -94,12 +95,27 @@ class PunctuationTests(unittest.TestCase):
         reviewer = load_script("punctuation_reviewer", "ollama-review-ocr.py")
         block = {"id": "p0001-b0001", "type": "body", "text": STA_TEXT,
                  "protected_tokens": [], "position": {}}
-        import json
         with patch.object(reviewer, "ollama_chat", return_value=json.dumps({"decisions": [decision()]})) as chat:
             reviewer.review_page(SimpleNamespace(endpoint="unused", review_model="test",
                 extract_model="test", skip_extractor=True), b"page-image", 5, [block], "")
         self.assertIn('"tilde_candidates"', chat.call_args.args[2])
         self.assertIn("tilde_corrections", chat.call_args.args[4]["properties"]["decisions"]["items"]["required"])
+
+    def test_bad_page_review_keeps_valid_batches_and_preserves_unreviewed_ocr(self):
+        reviewer = load_script("punctuation_reviewer", "ollama-review-ocr.py")
+        args = SimpleNamespace(endpoint="unused", review_model="test", extract_model="test", skip_extractor=True)
+        blocks = [
+            {"id": f"p0001-b{index:04d}", "type": "body", "text": STA_TEXT,
+             "protected_tokens": [], "position": {}}
+            for index in (1, 2)
+        ]
+        valid = json.dumps({"decisions": [decision()]})
+        responses = ["", f"```json\n{valid}\n```", '{"decisions": [false]}']
+        with patch.object(reviewer, "ollama_chat", side_effect=responses) as chat:
+            record = reviewer.review_page(args, b"page-image", 1, blocks, "")
+        self.assertEqual(chat.call_count, 3)
+        self.assertEqual(record["decisions"], [decision()])
+        self.assertEqual(record["unreviewed_block_ids"], ["p0001-b0002"])
 
     def test_tagger_writes_corrected_actualtext_without_changing_drawing(self):
         import pikepdf
