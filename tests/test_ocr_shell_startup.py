@@ -13,6 +13,61 @@ SCRIPT = Path(__file__).resolve().parents[1] / "ocr-scanned-pdf.sh"
 
 
 class OcrShellStartupTests(unittest.TestCase):
+    def test_interrupted_review_reuses_ocr_and_saved_pages(self):
+        with tempfile.TemporaryDirectory() as folder:
+            directory = Path(folder)
+            script = directory / SCRIPT.name
+            script.write_bytes(SCRIPT.read_bytes())
+            source = directory / "source.pdf"
+            source.write_bytes(b"%PDF-1.7\noriginal")
+            output = directory / "enhanced.pdf"
+            checkpoint = directory / "checkpoint"
+            commands = directory / "bin"
+            commands.mkdir()
+            for name, code in {
+                "qpdf": "#!/bin/bash\necho 2\n",
+                "python3": ("#!/bin/bash\n"
+                            'if [[ "$1" == -c ]]; then exit 0; fi\n'
+                            f'exec {shlex.quote(sys.executable)} "$@"\n'),
+                "ocrmypdf": ("#!/bin/bash\n"
+                             'echo ocr >> "$PDF_MAGIC_REVIEW_CHECKPOINT/ocr-calls"\n'
+                             'cp "${@: -2:1}" "${@: -1}"\n'),
+            }.items():
+                shim = commands / name
+                shim.write_text(code)
+                shim.chmod(0o755)
+            (directory / "tag-ocr-pdf.py").write_text(
+                "import pathlib, shutil, sys\n"
+                "shutil.copyfile(sys.argv[1], sys.argv[2])\n"
+                "report = pathlib.Path(sys.argv[sys.argv.index('--report') + 1])\n"
+                "report.write_text('{\"blocks\":[{\"type\":\"body\",\"text\":\"content\"}]}')\n"
+            )
+            (directory / "ollama-review-ocr.py").write_text(
+                "from pathlib import Path\n"
+                "import sys\n"
+                "assert sys.argv[4:] == ['--resume']\n"
+                "checkpoint = Path(sys.argv[3])\n"
+                "if not checkpoint.exists():\n"
+                "    checkpoint.write_text('{\"page\":1}\\n')\n"
+                "    sys.exit(47)\n"
+                "assert checkpoint.read_text() == '{\"page\":1}\\n'\n"
+                "with checkpoint.open('a') as saved:\n"
+                "    saved.write('{\"page\":2}\\n')\n"
+            )
+            env = {**os.environ, "PATH": str(commands) + os.pathsep + os.environ["PATH"],
+                   "PDF_MAGIC_REVIEW_CHECKPOINT": str(checkpoint)}
+            command = ["/bin/bash", str(script), str(source), str(output), "--force-ocr", "--ai-review"]
+            first = subprocess.run(command, env=env, capture_output=True, text=True)
+            self.assertEqual(first.returncode, 47, first.stderr)
+            self.assertFalse(output.exists())
+            self.assertEqual((checkpoint / "ocr.pdf").read_bytes(), source.read_bytes())
+
+            second = subprocess.run(command, env=env, capture_output=True, text=True)
+            self.assertEqual(second.returncode, 0, second.stderr)
+            self.assertEqual((checkpoint / "ocr-calls").read_text(), "ocr\n")
+            self.assertEqual(output.with_suffix(".review.jsonl").read_text(), '{"page":1}\n{"page":2}\n')
+            self.assertEqual(source.read_bytes(), b"%PDF-1.7\noriginal")
+
     def test_python3_on_path_with_pikepdf_can_start_ocr(self):
         """A bare executable name is valid even when ./python3 does not exist."""
         with tempfile.TemporaryDirectory() as folder:

@@ -5,10 +5,13 @@ from __future__ import annotations
 
 import argparse
 import base64
+import http.client
 import json
+import os
 import re
 import subprocess
 import tempfile
+import time
 import urllib.error
 import urllib.request
 from collections import defaultdict
@@ -19,6 +22,11 @@ from ocr_punctuation import tilde_candidates
 
 DEFAULT_REVIEW_MODEL = "sec-ocr-review:latest"
 DEFAULT_EXTRACT_MODEL = "deepseek-ocr:latest"
+OLLAMA_RETRY_DELAYS = (2, 5, 15, 30)
+
+
+class OllamaRequestError(RuntimeError):
+    """An Ollama failure that can be shown without a Python traceback."""
 
 
 def parse_args() -> argparse.Namespace:
@@ -84,12 +92,28 @@ def ollama_chat(
         data=json.dumps(payload).encode(),
         headers={"Content-Type": "application/json"},
     )
-    try:
-        with urllib.request.urlopen(request, timeout=1800) as response:
-            result = json.load(response)
-    except urllib.error.URLError as error:
-        raise RuntimeError(f"Ollama request failed for {model}: {error}") from error
-    return result["message"]["content"]
+    for attempt in range(len(OLLAMA_RETRY_DELAYS) + 1):
+        try:
+            with urllib.request.urlopen(request, timeout=1800) as response:
+                result = json.load(response)
+            return result["message"]["content"]
+        except urllib.error.HTTPError as error:
+            error.close()
+            if error.code not in (502, 503, 504):
+                raise OllamaRequestError(f"Ollama returned HTTP {error.code} for {model}: {error.reason}") from error
+            failure = error
+        except (ConnectionError, TimeoutError, http.client.IncompleteRead) as error:
+            failure = error
+        except urllib.error.URLError as error:
+            if not isinstance(error.reason, (ConnectionError, TimeoutError)):
+                raise OllamaRequestError(f"Ollama request failed for {model}: {error.reason}") from error
+            failure = error.reason
+
+        if attempt == len(OLLAMA_RETRY_DELAYS):
+            raise OllamaRequestError(f"Ollama lost the connection while running {model}: {failure}")
+        delay = OLLAMA_RETRY_DELAYS[attempt]
+        print(f"PDF_MAGIC_OLLAMA_RETRY {model}. Retrying in {delay}s…", flush=True)
+        time.sleep(delay)
 
 
 def render_page(pdf: Path, page: int, output: Path, dpi: int) -> bytes:
@@ -286,11 +310,17 @@ Blocks:
 def completed_pages(path: Path) -> set[int]:
     if not path.exists():
         return set()
-    return {
-        int(json.loads(line)["page"])
-        for line in path.read_text().splitlines()
-        if line.strip()
-    }
+    pages = set()
+    offset = 0
+    with path.open("r+b") as checkpoint:
+        for line in checkpoint:
+            if not line.endswith(b"\n"):
+                checkpoint.truncate(offset)
+                break
+            if line.strip():
+                pages.add(int(json.loads(line)["page"]))
+            offset += len(line)
+    return pages
 
 
 def main() -> int:
@@ -307,6 +337,8 @@ def main() -> int:
     maximum_page = max(by_page, default=int(report["pages"]))
     pages = selected_pages(args.pages, maximum_page)
     done = completed_pages(args.output) if args.resume else set()
+    if done:
+        print(f"Reviewed page {max(done)}/{report['pages']}", flush=True)
 
     with tempfile.TemporaryDirectory(prefix="ollama-ocr-review-") as temporary:
         image_path = Path(temporary) / "page.png"
@@ -315,10 +347,14 @@ def main() -> int:
                 if page in done or not by_page.get(page):
                     continue
                 image = render_page(args.pdf, page, image_path, args.dpi)
-                visual_text = extract_visual_text(args, image, page)
-                record = review_page(args, image, page, by_page[page], visual_text)
+                try:
+                    visual_text = extract_visual_text(args, image, page)
+                    record = review_page(args, image, page, by_page[page], visual_text)
+                except OllamaRequestError as error:
+                    raise SystemExit(f"Page {page}: {error}. Completed page reviews were saved.") from None
                 output.write(json.dumps(record, ensure_ascii=False) + "\n")
                 output.flush()
+                os.fsync(output.fileno())
                 print(f"Reviewed page {page}/{report['pages']}")
     return 0
 

@@ -1,8 +1,11 @@
 import importlib.util
+from http.client import RemoteDisconnected
+from io import BytesIO
 from pathlib import Path
 import sys
 import tempfile
 import unittest
+from urllib.error import HTTPError, URLError
 from unittest.mock import patch
 from types import SimpleNamespace
 
@@ -30,6 +33,33 @@ def decision(text=STA_TEXT):
 
 
 class PunctuationTests(unittest.TestCase):
+    def test_ollama_retries_dropped_connections_and_server_restart(self):
+        reviewer = load_script("punctuation_reviewer", "ollama-review-ocr.py")
+        responses = [RemoteDisconnected(), URLError(ConnectionRefusedError()),
+                     BytesIO(b'{"message":{"content":"reviewed"}}')]
+        with patch.object(reviewer.urllib.request, "urlopen", side_effect=responses) as send, \
+             patch.object(reviewer.time, "sleep") as wait:
+            self.assertEqual(reviewer.ollama_chat("http://localhost/chat", "model", "prompt", b"image", ""), "reviewed")
+        self.assertEqual(send.call_count, 3)
+        self.assertEqual([call.args[0] for call in wait.call_args_list], [2, 5])
+
+    def test_ollama_reports_an_http_model_error_without_retrying(self):
+        reviewer = load_script("punctuation_reviewer", "ollama-review-ocr.py")
+        error = HTTPError("http://localhost/chat", 404, "Not Found", {}, None)
+        with patch.object(reviewer.urllib.request, "urlopen", side_effect=error) as send:
+            with self.assertRaisesRegex(reviewer.OllamaRequestError, "HTTP 404 for model"):
+                reviewer.ollama_chat("http://localhost/chat", "model", "prompt", b"image", "")
+        send.assert_called_once()
+
+    def test_resume_discards_only_an_interrupted_checkpoint_record(self):
+        reviewer = load_script("punctuation_reviewer", "ollama-review-ocr.py")
+        with tempfile.TemporaryDirectory() as folder:
+            checkpoint = Path(folder) / "review.jsonl"
+            saved = b'{"page":1}\n{"page":3}\n'
+            checkpoint.write_bytes(saved + b'{"page":')
+            self.assertEqual(reviewer.completed_pages(checkpoint), {1, 3})
+            self.assertEqual(checkpoint.read_bytes(), saved)
+
     def test_sta_petition_verified_hyphen(self):
         reviewed = decision()
         self.assertEqual(tilde_candidates(STA_TEXT)[0]["offset"], STA_TEXT.index("~"))

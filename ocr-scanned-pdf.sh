@@ -146,27 +146,53 @@ else
 fi
 
 input_pages=$(qpdf --warning-exit-0 --show-npages "$input")
-printf 'PDF_MAGIC_PROGRESS ocr %s\n' "$input_pages"
+checkpoint=""
+if "$ai_review"; then
+    checkpoint=${PDF_MAGIC_REVIEW_CHECKPOINT:-}
+fi
+if [[ -n "$checkpoint" ]]; then
+    mkdir -p -m 700 -- "$checkpoint"
+    tagging_dir=$(mktemp -d "$checkpoint/work.XXXXXX")
+else
+    tagging_dir=$(mktemp -d "${TMPDIR:-/tmp}/ocr-pdf-tagging.XXXXXX")
+fi
+trap 'rm -rf -- "$tagging_dir"' EXIT
+
+ocr_pdf="$output"
+ocr_target="$output"
+ocr_sidecar="$sidecar"
+resume_review=()
+if [[ -n "$checkpoint" ]]; then
+    ocr_pdf="$checkpoint/ocr.pdf"
+    ocr_target="$tagging_dir/ocr.pdf"
+    ocr_sidecar="$tagging_dir/ocr.txt"
+    review_report="$checkpoint/review.jsonl"
+    resume_review=(--resume)
+fi
 
 # Adaptive Otsu thresholding recovered more faint and broken text in this
 # archive's old Google Books scans than the default thresholding pass. OCR is
 # rendered at 300 DPI. --force-ocr rasterizes pages to replace all existing
 # text; other modes preserve source images. Optimization remains disabled.
-ocrmypdf \
-    ${ocr_options[@]+"${ocr_options[@]}"} \
-    --language eng \
-    --output-type pdf \
-    --optimize 0 \
-    --oversample 300 \
-    --tesseract-thresholding adaptive-otsu \
-    --no-tesseract-downsample-large-images \
-    --sidecar "$sidecar" \
-    --no-overwrite \
-    "$input" \
-    "$output"
+if [[ ! -f "$ocr_pdf" ]]; then
+    printf 'PDF_MAGIC_PROGRESS ocr %s\n' "$input_pages"
+    ocrmypdf \
+        ${ocr_options[@]+"${ocr_options[@]}"} \
+        --language eng \
+        --output-type pdf \
+        --optimize 0 \
+        --oversample 300 \
+        --tesseract-thresholding adaptive-otsu \
+        --no-tesseract-downsample-large-images \
+        --sidecar "$ocr_sidecar" \
+        --no-overwrite \
+        "$input" \
+        "$ocr_target"
+    if [[ -n "$checkpoint" ]]; then
+        mv -- "$ocr_target" "$ocr_pdf"
+    fi
+fi
 
-tagging_dir=$(mktemp -d "${TMPDIR:-/tmp}/ocr-pdf-tagging.XXXXXX")
-trap 'rm -rf -- "$tagging_dir"' EXIT
 tagged_output="$tagging_dir/tagged.pdf"
 initial_report="$tagging_report"
 if "$ai_review"; then
@@ -174,7 +200,7 @@ if "$ai_review"; then
 fi
 
 "${tagger_python[@]}" "$tagger" \
-    "$output" \
+    "$ocr_pdf" \
     "$tagged_output" \
     --report "$initial_report" \
     --reported-input "$input" \
@@ -183,11 +209,11 @@ fi
 if "$ai_review"; then
     printf 'PDF_MAGIC_PROGRESS review %s\n' "$input_pages"
     "${tagger_python[@]}" "$script_dir/ollama-review-ocr.py" \
-        "$tagged_output" "$initial_report" "$review_report"
+        "$tagged_output" "$initial_report" "$review_report" ${resume_review[@]+"${resume_review[@]}"}
     reviewed_output="$tagging_dir/reviewed.pdf"
     printf 'PDF_MAGIC_PROGRESS finalizing\n'
     "${tagger_python[@]}" "$tagger" \
-        "$output" "$reviewed_output" \
+        "$ocr_pdf" "$reviewed_output" \
         --review "$review_report" \
         --report "$tagging_report" \
         --reported-input "$input" \
@@ -206,20 +232,23 @@ report = json.loads(Path(sys.argv[1]).read_text())
 blocks = [block["text"] for block in report["blocks"] if block["type"] != "artifact"]
 if blocks:
     Path(sys.argv[2]).write_text("\n\n".join(blocks) + "\n")
+else:
+    Path(sys.argv[2]).touch(exist_ok=True)
 PYTEXT
 
-# The untagged file was created by this invocation and is replaced only after
-# the complete tagged sibling has been written and structurally checked.
-mv -f -- "$tagged_output" "$output"
-
-qpdf --warning-exit-0 --check "$output"
-output_pages=$(qpdf --warning-exit-0 --show-npages "$output")
+qpdf --warning-exit-0 --check "$tagged_output"
+output_pages=$(qpdf --warning-exit-0 --show-npages "$tagged_output")
 
 if [[ "$input_pages" != "$output_pages" ]]; then
     printf 'Page-count mismatch: input=%s output=%s\n' \
         "$input_pages" "$output_pages" >&2
     exit 1
 fi
+
+if [[ -n "$checkpoint" ]]; then
+    cp -- "$review_report" "$output_stem.review.jsonl"
+fi
+mv -f -- "$tagged_output" "$output"
 
 word_count=$(wc -w < "$sidecar" | tr -d ' ')
 
