@@ -45,7 +45,7 @@ class OcrShellStartupTests(unittest.TestCase):
             (directory / "ollama-review-ocr.py").write_text(
                 "from pathlib import Path\n"
                 "import sys\n"
-                "assert sys.argv[4:] == ['--resume']\n"
+                "assert sys.argv[4:] == ['--resume', '--extract-model', 'custom-ocr:latest', '--review-model', 'custom-review:latest']\n"
                 "checkpoint = Path(sys.argv[3])\n"
                 "if not checkpoint.exists():\n"
                 "    checkpoint.write_text('{\"page\":1}\\n')\n"
@@ -56,7 +56,8 @@ class OcrShellStartupTests(unittest.TestCase):
             )
             env = {**os.environ, "PATH": str(commands) + os.pathsep + os.environ["PATH"],
                    "PDF_MAGIC_REVIEW_CHECKPOINT": str(checkpoint)}
-            command = ["/bin/bash", str(script), str(source), str(output), "--force-ocr", "--ai-review"]
+            command = ["/bin/bash", str(script), str(source), str(output), "--force-ocr", "--ai-review",
+                       "--extract-model", "custom-ocr:latest", "--review-model", "custom-review:latest"]
             first = subprocess.run(command, env=env, capture_output=True, text=True)
             self.assertEqual(first.returncode, 47, first.stderr)
             self.assertFalse(output.exists())
