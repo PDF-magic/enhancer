@@ -39,9 +39,11 @@ class PunctuationTests(unittest.TestCase):
         responses = [RemoteDisconnected(), URLError(ConnectionRefusedError()),
                      BytesIO(b'{"message":{"content":"reviewed"}}')]
         with patch.object(reviewer.urllib.request, "urlopen", side_effect=responses) as send, \
+             patch.object(reviewer, "review_cooldown", return_value=0) as cooldown, \
              patch.object(reviewer.time, "sleep") as wait:
             self.assertEqual(reviewer.ollama_chat("http://localhost/chat", "model", "prompt", b"image", ""), "reviewed")
         self.assertEqual(send.call_count, 3)
+        cooldown.assert_called_once()
         self.assertEqual([call.args[0] for call in wait.call_args_list], [2, 5])
 
     def test_ollama_reports_an_http_model_error_without_retrying(self):
