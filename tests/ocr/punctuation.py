@@ -37,12 +37,23 @@ class PunctuationTests(unittest.TestCase):
     def test_ollama_retries_dropped_connections_and_server_restart(self):
         reviewer = load_script("punctuation_reviewer", "ocr/review.py")
         responses = [RemoteDisconnected(), URLError(ConnectionRefusedError()),
+                     HTTPError("http://localhost/chat", 500, "Internal Server Error", {}, None),
                      BytesIO(b'{"message":{"content":"reviewed"}}')]
         with patch.object(reviewer.urllib.request, "urlopen", side_effect=responses) as send, \
              patch.object(reviewer.time, "sleep") as wait:
             self.assertEqual(reviewer.ollama_chat("http://localhost/chat", "model", "prompt", b"image", ""), "reviewed")
-        self.assertEqual(send.call_count, 3)
-        self.assertEqual([call.args[0] for call in wait.call_args_list], [2, 5])
+        self.assertEqual(send.call_count, 4)
+        self.assertEqual([call.args[0] for call in wait.call_args_list], [2, 5, 15])
+
+    def test_ollama_reports_persistent_http_500_after_bounded_retries(self):
+        reviewer = load_script("punctuation_reviewer", "ocr/review.py")
+        error = HTTPError("http://localhost/chat", 500, "Internal Server Error", {}, None)
+        with patch.object(reviewer.urllib.request, "urlopen", side_effect=error) as send, \
+             patch.object(reviewer.time, "sleep") as wait:
+            with self.assertRaisesRegex(reviewer.OllamaRequestError, "HTTP 500 for model"):
+                reviewer.ollama_chat("http://localhost/chat", "model", "prompt", b"image", "")
+        self.assertEqual(send.call_count, 5)
+        self.assertEqual([call.args[0] for call in wait.call_args_list], [2, 5, 15, 30])
 
     def test_ollama_reports_an_http_model_error_without_retrying(self):
         reviewer = load_script("punctuation_reviewer", "ocr/review.py")
@@ -116,6 +127,29 @@ class PunctuationTests(unittest.TestCase):
         self.assertEqual(chat.call_count, 3)
         self.assertEqual(record["decisions"], [decision()])
         self.assertEqual(record["unreviewed_block_ids"], ["p0001-b0002"])
+
+    def test_ollama_http_500_on_page_batch_retries_small_groups(self):
+        reviewer = load_script("punctuation_reviewer", "ocr/review.py")
+        args = SimpleNamespace(endpoint="http://localhost/chat", review_model="test",
+                               extract_model="test", skip_extractor=True)
+        reviewed = [dict(decision(), id=f"p0001-b{index:04d}") for index in (1, 2)]
+        blocks = [
+            {"id": result["id"], "type": "body", "text": STA_TEXT,
+             "protected_tokens": [], "position": {}}
+            for result in reviewed
+        ]
+        failures = [HTTPError(args.endpoint, 500, "Internal Server Error", {}, None) for _ in range(2)]
+        successes = [
+            BytesIO(json.dumps({"message": {"content": json.dumps({"decisions": [result]})}}).encode())
+            for result in reviewed
+        ]
+        with patch.object(reviewer.urllib.request, "urlopen", side_effect=failures + successes) as send, \
+             patch.object(reviewer.time, "sleep") as wait:
+            record = reviewer.review_page(args, b"page-image", 1, blocks, "")
+        self.assertEqual(send.call_count, 4)
+        wait.assert_called_once_with(2)
+        self.assertEqual(record["decisions"], reviewed)
+        self.assertEqual(record["unreviewed_block_ids"], [])
 
     def test_tagger_writes_corrected_actualtext_without_changing_drawing(self):
         import pikepdf
