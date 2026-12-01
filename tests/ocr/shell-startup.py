@@ -31,6 +31,7 @@ class OcrShellStartupTests(unittest.TestCase):
                             'if [[ "$1" == -c ]]; then exit 0; fi\n'
                             f'exec {shlex.quote(sys.executable)} "$@"\n'),
                 "ocrmypdf": ("#!/bin/bash\n"
+                             '[[ "$*" == *"--jobs 2"* && "$OMP_THREAD_LIMIT" == "1" ]] || exit 48\n'
                              'echo ocr >> "$PDF_MAGIC_REVIEW_CHECKPOINT/ocr-calls"\n'
                              'cp "${@: -2:1}" "${@: -1}"\n'),
             }.items():
@@ -56,7 +57,7 @@ class OcrShellStartupTests(unittest.TestCase):
                 "    saved.write('{\"page\":2}\\n')\n"
             )
             env = {**os.environ, "PATH": str(commands) + os.pathsep + os.environ["PATH"],
-                   "PDF_MAGIC_REVIEW_CHECKPOINT": str(checkpoint)}
+                   "PDF_MAGIC_REVIEW_CHECKPOINT": str(checkpoint), "PDF_MAGIC_PERFORMANCE": "background"}
             command = ["/bin/bash", str(script), str(source), str(output), "--force-ocr", "--ai-review",
                        "--extract-model", "custom-ocr:latest", "--review-model", "custom-review:latest"]
             first = subprocess.run(command, env=env, capture_output=True, text=True)
