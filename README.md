@@ -159,3 +159,7 @@ Use `--dry-run` to inspect the files and classifications without downloading.
 DO NOT USE FOR PRORESED RULE, CP ONLY
 
 This tool is intended only to refresh local reference copies.
+
+### Enhancement performance
+
+Set `PDF_MAGIC_PERFORMANCE` to `background` (default), `balanced`, or `maximum` before running `ocr/scan.sh`. Background uses two OCR workers and lower CPU priority, while balanced uses four workers and moderately reduced priority. Both limit Tesseract to one thread per worker and allow time between successful Ollama requests (up to 30 or 5 seconds, respectively). Maximum retains automatic OCR parallelism and does not add delays. These profiles leave model selection, context windows, inference backend, and image resolution unchanged. They do not impose a hard GPU or memory limit or reconfigure the shared Ollama service.

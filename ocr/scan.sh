@@ -15,6 +15,7 @@ Use --skip-text for mixed documents to preserve pages that already have text.
 Use --force-ocr to replace the text layer on every page, including existing OCR.
 Use --ai-review to apply local Ollama OCR extraction and review afterward.
 Use --extract-model and --review-model to override the default Ollama models.
+Set PDF_MAGIC_PERFORMANCE=background, balanced, or maximum (default: background).
 Use --source-url URL to preserve the original document link in PDF metadata.
 Add optional --title, --author, --description, --tags (or --keywords),
 --publisher, --rights, --language, and --identifier values during enhancement.
@@ -37,6 +38,17 @@ if [[ $# -gt 0 && "$1" != --* ]]; then
     shift
 fi
 ocr_options=()
+case "${PDF_MAGIC_PERFORMANCE:-background}" in
+    background) ocr_options+=(--jobs 2); export OMP_THREAD_LIMIT=1; priority=10 ;;
+    balanced) ocr_options+=(--jobs 4); export OMP_THREAD_LIMIT=1; priority=5 ;;
+    maximum) priority=0 ;;
+    *) printf 'Invalid PDF_MAGIC_PERFORMANCE.\n' >&2; exit 2 ;;
+esac
+# Lower CPU scheduling priority for this pipeline and its child processes.
+# Do not change Ollama's hardware backend or modify a shared Ollama service.
+if (( priority > 0 )); then
+    renice -n "$priority" -p "$$" >/dev/null 2>&1 || true
+fi
 metadata_options=()
 review_options=()
 ocr_mode=""

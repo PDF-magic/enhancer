@@ -67,6 +67,16 @@ def selected_pages(specification: str | None, maximum: int) -> list[int]:
     return sorted(pages)
 
 
+def review_cooldown(elapsed: float) -> float:
+    """Allow other GPU work between requests without changing model settings."""
+    profile = os.environ.get("PDF_MAGIC_PERFORMANCE", "background")
+    if profile == "background":
+        return min(30.0, max(1.0, elapsed * 0.5))
+    if profile == "balanced":
+        return min(5.0, max(0.25, elapsed * 0.1))
+    return 0.0
+
+
 def ollama_chat(
     endpoint: str,
     model: str,
@@ -103,8 +113,12 @@ def ollama_chat(
     )
     for attempt in range(len(OLLAMA_RETRY_DELAYS) + 1):
         try:
+            started = time.monotonic()
             with urllib.request.urlopen(request, timeout=1800) as response:
                 result = json.load(response)
+            cooldown = review_cooldown(time.monotonic() - started)
+            if cooldown:
+                time.sleep(cooldown)
             return result["message"]["content"]
         except urllib.error.HTTPError as error:
             error.close()

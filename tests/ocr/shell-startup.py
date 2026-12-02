@@ -30,7 +30,11 @@ class OcrShellStartupTests(unittest.TestCase):
                 "python3": ("#!/bin/bash\n"
                             'if [[ "$1" == -c ]]; then exit 0; fi\n'
                             f'exec {shlex.quote(sys.executable)} "$@"\n'),
+                "renice": ("#!/bin/bash\n"
+                           '[[ "$#" == 4 && "$1" == -n && "$2" == 10 && "$3" == -p && "$4" == "$PPID" ]] || exit 1\n'
+                           'echo renice >> "$PDF_MAGIC_TEST_RENICE_LOG"\n'),
                 "ocrmypdf": ("#!/bin/bash\n"
+                             '[[ "$*" == *"--jobs 2"* && "$OMP_THREAD_LIMIT" == "1" ]] || exit 48\n'
                              'echo ocr >> "$PDF_MAGIC_REVIEW_CHECKPOINT/ocr-calls"\n'
                              'cp "${@: -2:1}" "${@: -1}"\n'),
             }.items():
@@ -56,7 +60,8 @@ class OcrShellStartupTests(unittest.TestCase):
                 "    saved.write('{\"page\":2}\\n')\n"
             )
             env = {**os.environ, "PATH": str(commands) + os.pathsep + os.environ["PATH"],
-                   "PDF_MAGIC_REVIEW_CHECKPOINT": str(checkpoint)}
+                   "PDF_MAGIC_REVIEW_CHECKPOINT": str(checkpoint), "PDF_MAGIC_PERFORMANCE": "background",
+                   "PDF_MAGIC_TEST_RENICE_LOG": str(directory / "renice-calls")}
             command = ["/bin/bash", str(script), str(source), str(output), "--force-ocr", "--ai-review",
                        "--extract-model", "custom-ocr:latest", "--review-model", "custom-review:latest"]
             first = subprocess.run(command, env=env, capture_output=True, text=True)
@@ -66,6 +71,7 @@ class OcrShellStartupTests(unittest.TestCase):
 
             second = subprocess.run(command, env=env, capture_output=True, text=True)
             self.assertEqual(second.returncode, 0, second.stderr)
+            self.assertEqual((directory / "renice-calls").read_text(), "renice\nrenice\n")
             self.assertEqual((checkpoint / "ocr-calls").read_text(), "ocr\n")
             self.assertEqual(output.with_suffix(".review.jsonl").read_text(), '{"page":1}\n{"page":2}\n')
             self.assertEqual(source.read_bytes(), b"%PDF-1.7\noriginal")

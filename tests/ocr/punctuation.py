@@ -40,9 +40,11 @@ class PunctuationTests(unittest.TestCase):
                      HTTPError("http://localhost/chat", 500, "Internal Server Error", {}, None),
                      BytesIO(b'{"message":{"content":"reviewed"}}')]
         with patch.object(reviewer.urllib.request, "urlopen", side_effect=responses) as send, \
+             patch.object(reviewer, "review_cooldown", return_value=0) as cooldown, \
              patch.object(reviewer.time, "sleep") as wait:
             self.assertEqual(reviewer.ollama_chat("http://localhost/chat", "model", "prompt", b"image", ""), "reviewed")
         self.assertEqual(send.call_count, 4)
+        cooldown.assert_called_once()
         self.assertEqual([call.args[0] for call in wait.call_args_list], [2, 5, 15])
 
     def test_ollama_reports_persistent_http_500_after_bounded_retries(self):
@@ -144,9 +146,11 @@ class PunctuationTests(unittest.TestCase):
             for result in reviewed
         ]
         with patch.object(reviewer.urllib.request, "urlopen", side_effect=failures + successes) as send, \
+             patch.object(reviewer, "review_cooldown", return_value=0) as cooldown, \
              patch.object(reviewer.time, "sleep") as wait:
             record = reviewer.review_page(args, b"page-image", 1, blocks, "")
         self.assertEqual(send.call_count, 4)
+        self.assertEqual(cooldown.call_count, 2)
         wait.assert_called_once_with(2)
         self.assertEqual(record["decisions"], reviewed)
         self.assertEqual(record["unreviewed_block_ids"], [])
