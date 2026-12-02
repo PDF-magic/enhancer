@@ -47,7 +47,7 @@ esac
 # Lower CPU scheduling priority for this pipeline and its child processes.
 # Do not change Ollama's hardware backend or modify a shared Ollama service.
 if (( priority > 0 )); then
-    renice -n "$priority" -p "$" >/dev/null 2>&1 || true
+    renice -n "$priority" -p "$$" >/dev/null 2>&1 || true
 fi
 metadata_options=()
 review_options=()
