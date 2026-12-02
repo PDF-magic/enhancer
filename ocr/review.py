@@ -32,6 +32,10 @@ class OllamaRequestError(RuntimeError):
     """An Ollama failure that can be shown without a Python traceback."""
 
 
+class OllamaInternalServerError(OllamaRequestError):
+    """An HTTP 500 response that may be specific to a review batch."""
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("pdf", type=Path, help="OCR PDF whose scan is authoritative")
@@ -79,6 +83,8 @@ def ollama_chat(
     prompt: str,
     image: bytes,
     schema: dict[str, object] | str,
+    *,
+    can_split: bool = False,
 ) -> str:
     payload = {
         "model": model,
@@ -116,8 +122,13 @@ def ollama_chat(
             return result["message"]["content"]
         except urllib.error.HTTPError as error:
             error.close()
-            if error.code not in (502, 503, 504):
-                raise OllamaRequestError(f"Ollama returned HTTP {error.code} for {model}: {error.reason}") from error
+            internal_error = error.code == 500
+            retry_limit = 1 if internal_error and can_split else len(OLLAMA_RETRY_DELAYS)
+            if error.code not in (500, 502, 503, 504) or attempt >= retry_limit:
+                error_type = OllamaInternalServerError if internal_error else OllamaRequestError
+                raise error_type(
+                    f"Ollama returned HTTP {error.code} for {model}: {error.reason}"
+                ) from error
             failure = error
         except (ConnectionError, TimeoutError, http.client.IncompleteRead) as error:
             failure = error
@@ -233,6 +244,8 @@ def review_blocks(
     page: int,
     blocks: list[dict[str, object]],
     visual_text: str,
+    *,
+    can_split: bool = False,
 ) -> list[dict[str, object]] | None:
     compact_blocks = [
         {
@@ -284,7 +297,7 @@ Blocks:
 {json.dumps(compact_blocks, ensure_ascii=False, separators=(',', ':'))}
 """
     expected = [str(block["id"]) for block in blocks]
-    raw = ollama_chat(args.endpoint, args.review_model, prompt, image, decision_schema(expected))
+    raw = ollama_chat(args.endpoint, args.review_model, prompt, image, decision_schema(expected), can_split=can_split)
     if not isinstance(raw, str):
         return None
     raw = raw.strip()
@@ -324,12 +337,19 @@ def review_page(
     unreviewed = []
 
     def review_batch(batch: list[dict[str, object]], remaining_splits: int) -> None:
-        reviewed = review_blocks(args, image, page, batch, visual_text)
+        can_split = remaining_splits > 0 and len(batch) > 1
+        try:
+            reviewed = review_blocks(args, image, page, batch, visual_text, can_split=can_split)
+        except OllamaInternalServerError:
+            if not can_split:
+                raise
+            print(f"Page {page}: retrying {len(batch)} blocks in smaller groups after Ollama HTTP 500.", flush=True)
+            reviewed = None
         if reviewed is None and len(blocks) == 1:
             reviewed = review_blocks(args, image, page, batch, visual_text)
         if reviewed is not None:
             decisions.extend(reviewed)
-        elif remaining_splits and len(batch) > 1:
+        elif can_split:
             middle = len(batch) // 2
             review_batch(batch[:middle], remaining_splits - 1)
             review_batch(batch[middle:], remaining_splits - 1)
