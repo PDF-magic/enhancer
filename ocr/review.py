@@ -67,6 +67,28 @@ def selected_pages(specification: str | None, maximum: int) -> list[int]:
     return sorted(pages)
 
 
+def wait_if_paused() -> None:
+    """Pause at work boundaries while the viewer renews its job-local lease."""
+    value = os.environ.get("PDF_MAGIC_PAUSE_LEASE")
+    if not value:
+        return
+    lease = Path(value)
+
+    def active() -> bool:
+        try:
+            # A disconnected or killed native host cannot strand this job.
+            return time.time() - lease.stat().st_mtime < 5
+        except FileNotFoundError:
+            return False
+
+    if not active():
+        return
+    print("PDF_MAGIC_CONTROL paused", flush=True)
+    while active():
+        time.sleep(0.25)
+    print("PDF_MAGIC_CONTROL resumed", flush=True)
+
+
 def review_cooldown(elapsed: float) -> float:
     """Allow other GPU work between requests without changing model settings."""
     profile = os.environ.get("PDF_MAGIC_PERFORMANCE", "background")
@@ -112,6 +134,7 @@ def ollama_chat(
         headers={"Content-Type": "application/json"},
     )
     for attempt in range(len(OLLAMA_RETRY_DELAYS) + 1):
+        wait_if_paused()
         try:
             started = time.monotonic()
             with urllib.request.urlopen(request, timeout=1800) as response:
@@ -404,9 +427,12 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="ollama-ocr-review-") as temporary:
         image_path = Path(temporary) / "page.png"
         with args.output.open("a", encoding="utf-8") as output:
+            if os.environ.get("PDF_MAGIC_PAUSE_LEASE"):
+                print("PDF_MAGIC_CONTROL ready", flush=True)
             for page in pages:
                 if page in done or not by_page.get(page):
                     continue
+                wait_if_paused()
                 image = render_page(args.pdf, page, image_path, args.dpi)
                 try:
                     visual_text = extract_visual_text(args, image, page)
@@ -417,6 +443,8 @@ def main() -> int:
                 output.flush()
                 os.fsync(output.fileno())
                 print(f"Reviewed page {page}/{report['pages']}")
+            if os.environ.get("PDF_MAGIC_PAUSE_LEASE"):
+                print("PDF_MAGIC_CONTROL done", flush=True)
     return 0
 
 

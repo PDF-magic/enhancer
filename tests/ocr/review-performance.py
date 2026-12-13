@@ -3,6 +3,8 @@ import importlib.util
 import json
 from io import BytesIO
 import os
+import tempfile
+import time
 from pathlib import Path
 import unittest
 from unittest.mock import patch
@@ -13,6 +15,32 @@ spec.loader.exec_module(review)
 
 
 class ReviewPerformanceTests(unittest.TestCase):
+    def test_pause_waits_for_resume_and_reports_both_states(self):
+        with tempfile.TemporaryDirectory() as folder:
+            lease = Path(folder) / "pause"
+            lease.touch()
+            with patch.dict(os.environ, {"PDF_MAGIC_PAUSE_LEASE": str(lease)}), patch.object(
+                review.time, "sleep", side_effect=lambda _: lease.unlink()
+            ) as sleep, patch("builtins.print") as report:
+                review.wait_if_paused()
+            sleep.assert_called_once_with(0.25)
+            self.assertEqual([call.args[0] for call in report.call_args_list],
+                             ["PDF_MAGIC_CONTROL paused", "PDF_MAGIC_CONTROL resumed"])
+
+    def test_expired_or_missing_pause_lease_does_not_block(self):
+        with tempfile.TemporaryDirectory() as folder:
+            lease = Path(folder) / "pause"
+            lease.touch()
+            old = time.time() - 10
+            os.utime(lease, (old, old))
+            with patch.dict(os.environ, {"PDF_MAGIC_PAUSE_LEASE": str(lease)}), patch.object(
+                review.time, "sleep"
+            ) as sleep:
+                review.wait_if_paused()
+                lease.unlink()
+                review.wait_if_paused()
+            sleep.assert_not_called()
+
     def test_cooldown_profiles(self):
         for profile, expected in (("background", 10.0), ("balanced", 2.0), ("maximum", 0.0)):
             with self.subTest(profile=profile), patch.dict(os.environ, {"PDF_MAGIC_PERFORMANCE": profile}):
