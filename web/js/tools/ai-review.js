@@ -13,6 +13,10 @@ export const aiReview = {
     { name: "output", label: "Review output", required: true, placeholder: "review-v1.jsonl", wide: true },
     { name: "pages", label: "Pages", placeholder: "1-10,14,20", help: "Leave blank to review every page." },
     { name: "dpi", label: "Render DPI", type: "number", min: 1, placeholder: "180" },
+    { name: "extractModel", label: "Extraction model", placeholder: "Default extractor" },
+    { name: "reviewModel", label: "Standard reviewer", placeholder: "gemma4:26b (adaptive)" },
+    { name: "advancedReviewModel", label: "Advanced reviewer", placeholder: "gemma4:31b (adaptive)" },
+    { name: "adaptiveReview", label: "Adaptive review", type: "checkbox" },
     { name: "resume", label: "Resume existing review", type: "checkbox" },
     { name: "skipExtractor", label: "Skip extractor model", type: "checkbox" },
   ],
@@ -27,6 +31,10 @@ export const aiReview = {
     optionalFlag(parts, "--pages", values.pages);
     const dpi = positiveInteger(values.dpi, "Render DPI");
     if (dpi != null) parts.push("--dpi", String(dpi));
+    optionalFlag(parts, "--extract-model", values.extractModel);
+    optionalFlag(parts, "--review-model", values.reviewModel);
+    optionalFlag(parts, "--advanced-review-model", values.advancedReviewModel);
+    if (values.adaptiveReview) parts.push("--adaptive-review");
     if (values.resume) parts.push("--resume");
     if (values.skipExtractor) parts.push("--skip-extractor");
     return command(parts);

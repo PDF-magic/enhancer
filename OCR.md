@@ -43,6 +43,33 @@ To use different locally installed Ollama models for the two stages, add
 models must support the image input and output format expected by their stage.
 The default models are unchanged when the options are omitted.
 
+### Adaptive page review
+
+Install the two optional local reviewers and enable adaptive routing:
+
+```sh
+ollama pull gemma4:26b
+ollama pull gemma4:31b
+./ocr/scan.sh SOURCE.pdf NEW-AI-OCR.pdf --force-ocr --adaptive-review
+```
+
+The standard reviewer defaults to `gemma4:26b` and the advanced reviewer to
+`gemma4:31b` in adaptive mode only. Override either with `--review-model` and
+`--advanced-review-model`. Supplying the advanced model also enables routing.
+The same options work with `ocr/review.py`. `--review-similarity` changes the
+minimum normalized transcript agreement (default 0.97).
+
+Pages with transcript disagreement, missing extraction, table blocks,
+possible overlapping columns, unreadable characters, ambiguous tildes, or
+protected-token discrepancies go directly to advanced review. Incomplete,
+invalid, low-confidence, text-removal, or protected-change decisions from
+standard review are discarded and retried once with the advanced reviewer.
+The existing evidence validation still applies to the final decisions.
+JSONL records identify the final model, routing reasons, and attempted models.
+Requests remain sequential; Ollama manages model residency. The heuristics
+are conservative proxies, not direct measurements of scan blur or handwriting,
+and should be calibrated with representative pages before production use.
+
 This is the workflow used by the viewer's Enhance button. Force OCR rasterizes
 pages and replaces existing text in the new copy; the source remains unchanged.
 The AI pass reviews all pages with recognized blocks, applies reviewed text and
