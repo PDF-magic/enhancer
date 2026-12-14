@@ -24,10 +24,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from ocr.punctuation import tilde_candidates
 
 
-DEFAULT_REVIEW_MODEL = "sec-ocr-review:latest"
+DEFAULT_REVIEW_MODEL = "pdfmagic-reviewer:latest"
 DEFAULT_EXTRACT_MODEL = "deepseek-ocr:latest"
-STANDARD_REVIEW_MODEL = "gemma4:26b"
-ADVANCED_REVIEW_MODEL = "gemma4:31b"
+STANDARD_REVIEW_MODEL = DEFAULT_REVIEW_MODEL
+ADVANCED_REVIEW_MODEL = "pdfmagic-reviewer-advanced:latest"
 OLLAMA_RETRY_DELAYS = (2, 5, 15, 30)
 
 
@@ -45,7 +45,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("tagging_report", type=Path, help="initial block report JSON")
     parser.add_argument("output", type=Path, help="append-safe review JSONL")
     parser.add_argument("--review-model", help="Standard or single reviewer model")
-    parser.add_argument("--adaptive-review", action="store_true", help="Route difficult pages to a second reviewer")
+    routing = parser.add_mutually_exclusive_group()
+    routing.add_argument("--adaptive-review", dest="adaptive_review", action="store_true", help="Route difficult pages to a second reviewer (default)")
+    routing.add_argument("--no-adaptive-review", dest="adaptive_review", action="store_false", help="Use a single reviewer for every page")
+    parser.set_defaults(adaptive_review=True)
     parser.add_argument("--advanced-review-model", help="Advanced reviewer (enables adaptive routing)")
     parser.add_argument("--review-similarity", type=float, default=0.97, help="Minimum OCR agreement for standard review")
     parser.add_argument("--extract-model", default=DEFAULT_EXTRACT_MODEL)
@@ -57,7 +60,9 @@ def parse_args() -> argparse.Namespace:
     args = parser.parse_args()
     if not 0 < args.review_similarity <= 1:
         parser.error('--review-similarity must be greater than 0 and at most 1')
-    if args.adaptive_review or args.advanced_review_model:
+    if not args.adaptive_review and args.advanced_review_model:
+        parser.error("--advanced-review-model requires adaptive review")
+    if args.adaptive_review:
         args.advanced_review_model = args.advanced_review_model or ADVANCED_REVIEW_MODEL
         args.review_model = args.review_model or STANDARD_REVIEW_MODEL
         if args.review_model == args.advanced_review_model:

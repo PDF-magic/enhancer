@@ -14,9 +14,9 @@ export const aiReview = {
     { name: "pages", label: "Pages", placeholder: "1-10,14,20", help: "Leave blank to review every page." },
     { name: "dpi", label: "Render DPI", type: "number", min: 1, placeholder: "180" },
     { name: "extractModel", label: "Extraction model", placeholder: "Default extractor" },
-    { name: "reviewModel", label: "Standard reviewer", placeholder: "gemma4:26b (adaptive)" },
-    { name: "advancedReviewModel", label: "Advanced reviewer", placeholder: "gemma4:31b (adaptive)" },
-    { name: "adaptiveReview", label: "Adaptive review", type: "checkbox" },
+    { name: "reviewModel", label: "Standard reviewer", placeholder: "pdfmagic-reviewer:latest" },
+    { name: "advancedReviewModel", label: "Advanced reviewer", placeholder: "pdfmagic-reviewer-advanced:latest" },
+    { name: "singleReviewer", label: "Disable adaptive review (single reviewer)", type: "checkbox" },
     { name: "resume", label: "Resume existing review", type: "checkbox" },
     { name: "skipExtractor", label: "Skip extractor model", type: "checkbox" },
   ],
@@ -34,7 +34,9 @@ export const aiReview = {
     optionalFlag(parts, "--extract-model", values.extractModel);
     optionalFlag(parts, "--review-model", values.reviewModel);
     optionalFlag(parts, "--advanced-review-model", values.advancedReviewModel);
-    if (values.adaptiveReview) parts.push("--adaptive-review");
+    if (values.singleReviewer && values.advancedReviewModel?.trim()) throw new Error("Advanced reviewer requires adaptive review");
+    if (values.singleReviewer) parts.push("--no-adaptive-review");
+    else if (values.adaptiveReview) parts.push("--adaptive-review");
     if (values.resume) parts.push("--resume");
     if (values.skipExtractor) parts.push("--skip-extractor");
     return command(parts);

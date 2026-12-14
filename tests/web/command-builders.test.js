@@ -83,3 +83,11 @@ test("AI review forwards adaptive model selections", () => {
     advancedReviewModel: "gemma4:31b", adaptiveReview: true,
   }), "python3 ocr/review.py ocr.pdf tags.json review.jsonl --extract-model glm-ocr --review-model gemma4:26b --advanced-review-model gemma4:31b --adaptive-review");
 });
+
+
+test("AI review defaults to adaptive and supports explicit single review", () => {
+  const values = { pdf: "ocr.pdf", report: "tags.json", output: "review.jsonl" };
+  assert.equal(aiReview.build(values), "python3 ocr/review.py ocr.pdf tags.json review.jsonl");
+  assert.equal(aiReview.build({ ...values, singleReviewer: true }), "python3 ocr/review.py ocr.pdf tags.json review.jsonl --no-adaptive-review");
+  assert.throws(() => aiReview.build({ ...values, singleReviewer: true, advancedReviewModel: "custom" }), /Advanced reviewer requires/);
+});

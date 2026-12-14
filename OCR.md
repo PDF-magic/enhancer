@@ -41,21 +41,22 @@ and apply the local AI review in one run:
 To use different locally installed Ollama models for the two stages, add
 `--extract-model MODEL` and `--review-model MODEL` to the same command. Both
 models must support the image input and output format expected by their stage.
-The default models are unchanged when the options are omitted.
+The default extractor is unchanged; AI review uses adaptive Gemma reviewers.
 
 ### Adaptive page review
 
-Install the two optional local reviewers and enable adaptive routing:
+Install the bundled local reviewers and run AI review (adaptive by default):
 
 ```sh
-ollama pull gemma4:26b
-ollama pull gemma4:31b
-./ocr/scan.sh SOURCE.pdf NEW-AI-OCR.pdf --force-ocr --adaptive-review
+./setup/ollama.sh
+./ocr/scan.sh SOURCE.pdf NEW-AI-OCR.pdf --force-ocr --ai-review
 ```
 
-The standard reviewer defaults to `gemma4:26b` and the advanced reviewer to
-`gemma4:31b` in adaptive mode only. Override either with `--review-model` and
-`--advanced-review-model`. Supplying the advanced model also enables routing.
+The standard reviewer is `pdfmagic-reviewer:latest` (Gemma 4 26B), and the
+advanced reviewer is `pdfmagic-reviewer-advanced:latest` (Gemma 4 31B).
+Both aliases use the same evidence-preserving system prompt. Override either
+with `--review-model` or `--advanced-review-model`. Use `--no-adaptive-review`
+for a single reviewer; `--adaptive-review` remains accepted explicitly.
 The same options work with `ocr/review.py`. `--review-similarity` changes the
 minimum normalized transcript agreement (default 0.97).
 
@@ -138,14 +139,16 @@ image encoding.
 
 ## Set up and run the local AI review
 
-Install the two Ollama models selected for a 48 GB Apple Silicon Mac:
+Install the extractor and two Gemma reviewers:
 
 ```sh
 ./setup/ollama.sh
 ```
 
-Setup also creates `sec-ocr-review`, a local custom model that embeds the
-evidence-preservation rules without copying the underlying 32B weights.
+Setup creates `pdfmagic-reviewer` and `pdfmagic-reviewer-advanced` using the
+bundled Modelfiles without duplicating their base weights. Rerun setup after
+upgrading; the legacy alias is not deleted. Both models are installed, but
+advanced inference is invoked only when routing requires it.
 
 Review all page images and initial blocks. The output is JSONL so an interrupted
 long run can resume without losing completed pages:

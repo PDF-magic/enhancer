@@ -70,3 +70,22 @@ def test_single_model_retains_existing_record_shape():
     with patch.object(review, "review_page", return_value=expected) as run:
         assert review.route_review(config, b"", 1, [block()], "") == expected
     run.assert_called_once()
+
+
+def test_default_cli_uses_bundled_gemma_reviewers():
+    with patch("sys.argv", ["review.py", "scan.pdf", "tags.json", "review.jsonl"]):
+        config = review.parse_args()
+    assert config.adaptive_review
+    assert config.review_model == "pdfmagic-reviewer:latest"
+    assert config.advanced_review_model == "pdfmagic-reviewer-advanced:latest"
+
+
+def test_cli_can_override_or_disable_adaptive_review():
+    base = ["review.py", "scan.pdf", "tags.json", "review.jsonl"]
+    with patch("sys.argv", base + ["--review-model", "custom", "--advanced-review-model", "hard"]):
+        config = review.parse_args()
+    assert (config.review_model, config.advanced_review_model) == ("custom", "hard")
+    with patch("sys.argv", base + ["--review-model", "custom", "--no-adaptive-review"]):
+        config = review.parse_args()
+    assert config.review_model == "custom"
+    assert config.advanced_review_model is None
