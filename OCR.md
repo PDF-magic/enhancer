@@ -52,9 +52,10 @@ Install the bundled local reviewers and run AI review (adaptive by default):
 ./ocr/scan.sh SOURCE.pdf NEW-AI-OCR.pdf --force-ocr --ai-review
 ```
 
-The standard reviewer is `pdfmagic-reviewer:latest` (Gemma 4 26B), and the
-advanced reviewer is `pdfmagic-reviewer-advanced:latest` (Gemma 4 31B).
-Both aliases use the same evidence-preserving system prompt. Override either
+The standard reviewer is `gemma4:26b`, and the advanced reviewer is
+`gemma4:31b`. Both use their original Ollama model names. Enhancer supplies the
+same bundled evidence-preserving system prompt to every review request,
+including custom model overrides. Override either
 with `--review-model` or `--advanced-review-model`. Use `--no-adaptive-review`
 for a single reviewer; `--adaptive-review` remains accepted explicitly.
 The same options work with `ocr/review.py`. `--review-similarity` changes the
@@ -145,9 +146,10 @@ Install the extractor and two Gemma reviewers:
 ./setup/ollama.sh
 ```
 
-Setup creates `pdfmagic-reviewer` and `pdfmagic-reviewer-advanced` using the
-bundled Modelfiles without duplicating their base weights. Rerun setup after
-upgrading; the legacy alias is not deleted. Both models are installed, but
+Setup pulls the original models directly, without creating custom aliases.
+The review instructions are bundled in `ocr/review-prompt.txt` and supplied
+with each structured review request. Rerun setup after upgrading; previously
+installed aliases are not deleted. Both models are installed, but
 advanced inference is invoked only when routing requires it.
 
 Review all page images and initial blocks. The output is JSONL so an interrupted

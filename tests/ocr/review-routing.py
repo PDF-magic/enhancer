@@ -76,8 +76,8 @@ def test_default_cli_uses_bundled_gemma_reviewers():
     with patch("sys.argv", ["review.py", "scan.pdf", "tags.json", "review.jsonl"]):
         config = review.parse_args()
     assert config.adaptive_review
-    assert config.review_model == "pdfmagic-reviewer:latest"
-    assert config.advanced_review_model == "pdfmagic-reviewer-advanced:latest"
+    assert config.review_model == "gemma4:26b"
+    assert config.advanced_review_model == "gemma4:31b"
 
 
 def test_cli_can_override_or_disable_adaptive_review():

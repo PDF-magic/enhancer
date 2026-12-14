@@ -24,10 +24,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from ocr.punctuation import tilde_candidates
 
 
-DEFAULT_REVIEW_MODEL = "pdfmagic-reviewer:latest"
+DEFAULT_REVIEW_MODEL = "gemma4:26b"
 DEFAULT_EXTRACT_MODEL = "deepseek-ocr:latest"
 STANDARD_REVIEW_MODEL = DEFAULT_REVIEW_MODEL
-ADVANCED_REVIEW_MODEL = "pdfmagic-reviewer-advanced:latest"
+ADVANCED_REVIEW_MODEL = "gemma4:31b"
 OLLAMA_RETRY_DELAYS = (2, 5, 15, 30)
 
 
@@ -148,6 +148,12 @@ def ollama_chat(
         },
     }
     if schema:
+        # Structured review requests use the original bundled evidence rules.
+        # Plain-text extraction requests do not receive reviewer instructions.
+        payload["messages"].insert(0, {
+            "role": "system",
+            "content": Path(__file__).with_name("review-prompt.txt").read_text(encoding="utf-8"),
+        })
         payload["format"] = schema
     request = urllib.request.Request(
         endpoint,

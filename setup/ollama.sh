@@ -11,9 +11,6 @@ fi
 ollama pull deepseek-ocr:latest
 ollama pull gemma4:26b
 ollama pull gemma4:31b
-script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-ollama create pdfmagic-reviewer -f "$script_dir/../ollama/Modelfile.pdfmagic-reviewer"
-ollama create pdfmagic-reviewer-advanced -f "$script_dir/../ollama/Modelfile.pdfmagic-reviewer-advanced"
 
 printf '%s\n' 'Installed the local OCR review models:'
-ollama list | grep -E '^(deepseek-ocr|gemma4:|pdfmagic-reviewer)' || true
+ollama list | grep -E '^(deepseek-ocr|gemma4:)' || true
