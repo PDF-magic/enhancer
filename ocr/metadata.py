@@ -239,6 +239,8 @@ def metadata_details(pdf):
             "language": _first_text(metadata.get("dc:language")) or clean_text(pdf.Root.get("/Lang")),
             "identifier": _first_text(metadata.get("dc:identifier")),
             "href": clean_text(metadata.get("pdfmagic:href")) or clean_text(pdf.docinfo.get("/PDFMagicSourceURL")),
+            "extract_model": clean_text(metadata.get("pdfmagic:ExtractionModel")),
+            "review_model": clean_text(metadata.get("pdfmagic:ReviewModel")),
         }
 
 
@@ -270,7 +272,7 @@ def enhanced_producer(original):
     return f"{producer}; {PRODUCER}"
 
 
-def apply_metadata(pdf, author, source_url="", original=None, overrides=None):
+def apply_metadata(pdf, author, source_url="", original=None, overrides=None, model_names=None):
     """Map PDF Info and XMP without confusing the author with the creator app.
 
     Only write existing or explicitly supplied descriptive values. If the
@@ -323,6 +325,13 @@ def apply_metadata(pdf, author, source_url="", original=None, overrides=None):
                     del metadata[prop]
         if dates:
             metadata["dc:date"] = dates
+        for field, prop in (("extract_model", "pdfmagic:ExtractionModel"),
+                            ("review_model", "pdfmagic:ReviewModel")):
+            value = (model_names or {}).get(field, original.get(field))
+            if value:
+                metadata[prop] = value
+            elif model_names is not None and field in model_names and prop in metadata:
+                del metadata[prop]
         if source_url:
             metadata["pdfmagic:href"] = source_url
             metadata["dc:source"] = source_url

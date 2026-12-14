@@ -114,15 +114,35 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def load_review(path: Path | None) -> dict[str, dict[str, object]]:
+def load_review_records(path: Path | None) -> list[dict[str, object]]:
     if path is None:
-        return {}
+        return []
     raw = path.read_text().strip()
     try:
         parsed = json.loads(raw)
-        records = parsed if isinstance(parsed, list) else [parsed]
+        return parsed if isinstance(parsed, list) else [parsed]
     except json.JSONDecodeError:
-        records = [json.loads(line) for line in raw.splitlines() if line.strip()]
+        return [json.loads(line) for line in raw.splitlines() if line.strip()]
+
+
+def review_model_names(records: list[dict[str, object]]) -> dict[str, str]:
+    """Use recorded models, including multiple names for resumed mixed-model jobs."""
+    result = {}
+    for field in ("extract_model", "review_model"):
+        if any(field in record for record in records):
+            names = dict.fromkeys(
+                value for record in records
+                if isinstance(value := record.get(field), str) and value.strip()
+            )
+            result[field] = ", ".join(names)
+    return result
+
+
+def load_review(path: Path | None) -> dict[str, dict[str, object]]:
+    return review_decisions(load_review_records(path))
+
+
+def review_decisions(records: list[dict[str, object]]) -> dict[str, dict[str, object]]:
     decisions: dict[str, dict[str, object]] = {}
     for record in records:
         for decision in record.get("decisions", []):
@@ -1024,6 +1044,7 @@ def tag_pdf(
     source_url: str = "",
     retag_existing: bool = False,
     metadata_overrides: dict[str, str] | None = None,
+    model_names: dict[str, str] | None = None,
 ) -> dict[str, object]:
     if input_path.resolve() == output_path.resolve():
         raise ValueError("input and output must be different files")
@@ -1114,8 +1135,8 @@ def tag_pdf(
                 report["headings"] = preserved_text_headings(input_path)
                 report["outline_entries"] = write_heading_outline(pdf, report["headings"])
                 report["promoted_heading_tags"] = promote_preserved_headings(pdf, report["headings"])
-            if not retag_existing or metadata_overrides:
-                apply_metadata(pdf, creator, reference_url, original=original, overrides=metadata_overrides)
+            if not retag_existing or metadata_overrides or model_names:
+                apply_metadata(pdf, creator, reference_url, original=original, overrides=metadata_overrides, model_names=model_names)
             pdf.save(output_path, fix_metadata_version=not retag_existing)
             report_path.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n")
             return report
@@ -1272,8 +1293,8 @@ def tag_pdf(
             report["preserved_existing_outline"] = True
         else:
             report["outline_entries"] = write_heading_outline(pdf, report["headings"])
-        if not retag_existing or metadata_overrides:
-            apply_metadata(pdf, creator, reference_url, original=original, overrides=metadata_overrides)
+        if not retag_existing or metadata_overrides or model_names:
+            apply_metadata(pdf, creator, reference_url, original=original, overrides=metadata_overrides, model_names=model_names)
         pdf.save(output_path, fix_metadata_version=not retag_existing)
 
     report_path.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n")
@@ -1305,7 +1326,8 @@ def main() -> int:
     try:
         with pikepdf.open(args.input) as source:
             expected_pages = len(source.pages)
-        decisions = load_review(args.review)
+        records = load_review_records(args.review)
+        decisions = review_decisions(records)
         report = tag_pdf(
             args.input,
             args.output,
@@ -1316,6 +1338,7 @@ def main() -> int:
             args.source_url,
             args.retag,
             {field: getattr(args, field) for field in ("title", "author", "description", "keywords", "publisher", "rights", "language", "identifier")},
+            review_model_names(records),
         )
         validate_output(args.output, expected_pages, require_tags=report["tagged_pages"] > 0)
     except Exception as error:
