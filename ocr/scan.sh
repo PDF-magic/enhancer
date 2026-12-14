@@ -246,18 +246,21 @@ fi
 
 # OCRmyPDF's sidecar omits skipped pages. Build it from the tagging report so
 # preserved embedded text remains searchable in the exported plain text too.
-"${tagger_python[@]}" - "$tagging_report" "$sidecar" <<'PYTEXT'
+word_count=$("${tagger_python[@]}" - "$tagging_report" "$sidecar" <<'PYTEXT'
 import json
 from pathlib import Path
 import sys
 
 report = json.loads(Path(sys.argv[1]).read_text())
 blocks = [block["text"] for block in report["blocks"] if block["type"] != "artifact"]
+text = "\n\n".join(blocks)
 if blocks:
-    Path(sys.argv[2]).write_text("\n\n".join(blocks) + "\n")
+    Path(sys.argv[2]).write_text(text + "\n")
 else:
     Path(sys.argv[2]).touch(exist_ok=True)
+print(len(text.split()))
 PYTEXT
+)
 
 qpdf --warning-exit-0 --check "$tagged_output"
 output_pages=$(qpdf --warning-exit-0 --show-npages "$tagged_output")
@@ -272,8 +275,6 @@ if [[ -n "$checkpoint" ]]; then
     cp -- "$review_report" "$output_stem.review.jsonl"
 fi
 mv -f -- "$tagged_output" "$output"
-
-word_count=$(wc -w < "$sidecar" | tr -d ' ')
 
 printf 'Created searchable PDF: %s\n' "$output"
 printf 'Created OCR text sidecar: %s\n' "$sidecar"
