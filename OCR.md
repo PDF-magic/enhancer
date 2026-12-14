@@ -117,7 +117,7 @@ Install the two Ollama models selected for a 48 GB Apple Silicon Mac:
 ./setup/ollama.sh
 ```
 
-Setup also creates `sec-ocr-review`, a local custom model that embeds the
+Setup also creates `pdfmagic-reviewer`, a local custom model that embeds the
 evidence-preservation rules without copying the underlying 32B weights.
 
 Review all page images and initial blocks. The output is JSONL so an interrupted

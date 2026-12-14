@@ -23,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from ocr.punctuation import tilde_candidates
 
 
-DEFAULT_REVIEW_MODEL = "sec-ocr-review:latest"
+DEFAULT_REVIEW_MODEL = "pdfmagic-reviewer:latest"
 DEFAULT_EXTRACT_MODEL = "deepseek-ocr:latest"
 OLLAMA_RETRY_DELAYS = (2, 5, 15, 30)
 

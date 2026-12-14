@@ -9,8 +9,8 @@ from ocr.tag import load_review_records, review_model_names
 def test_model_metadata_roundtrip(tmp_path):
     report = tmp_path / "review.jsonl"
     records = [
-        {"extract_model": "deepseek-ocr:latest", "review_model": "sec-ocr-review:latest"},
-        {"extract_model": "deepseek-ocr:latest", "review_model": "sec-ocr-review:latest"},
+        {"extract_model": "deepseek-ocr:latest", "review_model": "pdfmagic-reviewer:latest"},
+        {"extract_model": "deepseek-ocr:latest", "review_model": "pdfmagic-reviewer:latest"},
     ]
     report.write_text("\n".join(json.dumps(record) for record in records))
     names = review_model_names(load_review_records(report))
@@ -22,12 +22,12 @@ def test_model_metadata_roundtrip(tmp_path):
     with pikepdf.open(output) as pdf:
         details = metadata_details(pdf)
         assert details["extract_model"] == "deepseek-ocr:latest"
-        assert details["review_model"] == "sec-ocr-review:latest"
+        assert details["review_model"] == "pdfmagic-reviewer:latest"
         assert details["href"] == "https://example.org/source.pdf"
         apply_metadata(pdf, "Author", original=details)
         with pdf.open_metadata(set_pikepdf_as_editor=False, update_docinfo=False) as metadata:
             assert metadata["pdfmagic:ExtractionModel"] == "deepseek-ocr:latest"
-            assert metadata["pdfmagic:ReviewModel"] == "sec-ocr-review:latest"
+            assert metadata["pdfmagic:ReviewModel"] == "pdfmagic-reviewer:latest"
         apply_metadata(pdf, "Author", model_names=review_model_names([
             {"extract_model": None, "review_model": "review-only"}
         ]))

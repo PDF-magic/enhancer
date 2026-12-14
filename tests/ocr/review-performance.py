@@ -53,7 +53,7 @@ class ReviewPerformanceTests(unittest.TestCase):
 
     def test_successful_request_paces_without_changing_inference_options(self):
         for profile, expected in (("background", 10.0), ("balanced", 2.0), ("maximum", 0.0)):
-            for model, context, predict in (("deepseek-ocr:latest", 8192, 8192), ("sec-ocr-review:latest", 32768, 16384)):
+            for model, context, predict in (("deepseek-ocr:latest", 8192, 8192), ("pdfmagic-reviewer:latest", 32768, 16384)):
                 with self.subTest(profile=profile, model=model), \
                      patch.dict(os.environ, {"PDF_MAGIC_PERFORMANCE": profile}), \
                      patch.object(review.time, "monotonic", side_effect=[0.0, 20.0]), \
