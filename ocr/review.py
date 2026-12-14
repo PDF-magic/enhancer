@@ -226,6 +226,7 @@ def decision_schema(block_ids: list[str]) -> dict[str, object]:
                                 "heading6",
                                 "table",
                                 "artifact",
+                                "noise",
                             ],
                         },
                         "text": {"type": "string"},
@@ -284,7 +285,7 @@ def review_blocks(
     prompt = f"""You are reviewing page {page} of the supplied document.
 
 Return exactly one decision for every supplied block ID, in the same order.
-Classify each block as body, heading1 through heading6, table, or artifact.
+Classify each block as body, heading1 through heading6, table, artifact, or noise.
 
 Rules:
 - The page image is authoritative. Existing OCR and the specialist transcript are clues.
@@ -310,7 +311,11 @@ Rules:
   primary sections, heading3 for lettered subsections, heading4 for numbered
   subsections, heading5 for lowercase clauses, and heading6 for parenthesized Roman
   subclauses. Assign a deep level only when the hierarchy is consistent in the
-  document. Running headers, page numbers, scan marks, and Google footers are artifacts.
+  document. Printed running headers, page numbers, and Google footers are artifacts.
+- Classify a block as noise only when its entire area has no legible printed text.
+  Blank areas, scan speckles, and bleed-through can produce false OCR. Use confidence
+  of at least 0.98 only when the image clearly supports removing the entire block.
+  Describe the visible evidence in notes and return an empty text string for noise.
 - If uncertain, retain the supplied text and explain the uncertainty in notes.
 
 Specialist visual transcript (may also contain errors):
