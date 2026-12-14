@@ -8,5 +8,6 @@
 # Python virtual environments
 __pycache__/
 .venv/
+.venv-paddleocr/
 venv/
 env/
