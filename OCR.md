@@ -58,6 +58,8 @@ same bundled evidence-preserving system prompt to every review request,
 including custom model overrides. Override either
 with `--review-model` or `--advanced-review-model`. Use `--no-adaptive-review`
 for a single reviewer; `--adaptive-review` remains accepted explicitly.
+Selecting `gemma4:31b` alone also uses that model for every page, unless a
+different advanced reviewer is explicitly supplied.
 The same options work with `ocr/review.py`. `--review-similarity` changes the
 minimum normalized transcript agreement (default 0.97).
 

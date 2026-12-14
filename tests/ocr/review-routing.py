@@ -89,3 +89,12 @@ def test_cli_can_override_or_disable_adaptive_review():
         config = review.parse_args()
     assert config.review_model == "custom"
     assert config.advanced_review_model is None
+
+
+def test_selecting_default_advanced_model_alone_uses_single_review():
+    with patch("sys.argv", ["review.py", "scan.pdf", "tags.json", "review.jsonl",
+                            "--review-model", "gemma4:31b"]):
+        config = review.parse_args()
+    assert config.review_model == "gemma4:31b"
+    assert not config.adaptive_review
+    assert config.advanced_review_model is None

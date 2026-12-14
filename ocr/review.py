@@ -63,10 +63,16 @@ def parse_args() -> argparse.Namespace:
     if not args.adaptive_review and args.advanced_review_model:
         parser.error("--advanced-review-model requires adaptive review")
     if args.adaptive_review:
+        explicit_advanced = args.advanced_review_model is not None
         args.advanced_review_model = args.advanced_review_model or ADVANCED_REVIEW_MODEL
         args.review_model = args.review_model or STANDARD_REVIEW_MODEL
         if args.review_model == args.advanced_review_model:
-            parser.error('Adaptive reviewers must have different model names')
+            if explicit_advanced:
+                parser.error('Adaptive reviewers must have different model names')
+            # Choosing the default advanced model as the standard reviewer is
+            # a valid single-model selection, including in the Viewer picker.
+            args.adaptive_review = False
+            args.advanced_review_model = None
     else:
         args.review_model = args.review_model or DEFAULT_REVIEW_MODEL
     return args
