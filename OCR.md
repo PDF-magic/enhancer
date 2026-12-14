@@ -41,7 +41,38 @@ and apply the local AI review in one run:
 To use different locally installed Ollama models for the two stages, add
 `--extract-model MODEL` and `--review-model MODEL` to the same command. Both
 models must support the image input and output format expected by their stage.
-The default models are unchanged when the options are omitted.
+The default extractor is unchanged; AI review uses adaptive Gemma reviewers.
+
+### Adaptive page review
+
+Install the bundled local reviewers and run AI review (adaptive by default):
+
+```sh
+./setup/ollama.sh
+./ocr/scan.sh SOURCE.pdf NEW-AI-OCR.pdf --force-ocr --ai-review
+```
+
+The standard reviewer is `gemma4:26b`, and the advanced reviewer is
+`gemma4:31b`. Both use their original Ollama model names. Enhancer supplies the
+same bundled evidence-preserving system prompt to every review request,
+including custom model overrides. Override either
+with `--review-model` or `--advanced-review-model`. Use `--no-adaptive-review`
+for a single reviewer; `--adaptive-review` remains accepted explicitly.
+Selecting `gemma4:31b` alone also uses that model for every page, unless a
+different advanced reviewer is explicitly supplied.
+The same options work with `ocr/review.py`. `--review-similarity` changes the
+minimum normalized transcript agreement (default 0.97).
+
+Pages with transcript disagreement, missing extraction, table blocks,
+possible overlapping columns, unreadable characters, ambiguous tildes, or
+protected-token discrepancies go directly to advanced review. Incomplete,
+invalid, low-confidence, text-removal, or protected-change decisions from
+standard review are discarded and retried once with the advanced reviewer.
+The existing evidence validation still applies to the final decisions.
+JSONL records identify the final model, routing reasons, and attempted models.
+Requests remain sequential; Ollama manages model residency. The heuristics
+are conservative proxies, not direct measurements of scan blur or handwriting,
+and should be calibrated with representative pages before production use.
 
 This is the workflow used by the viewer's Enhance button. Force OCR rasterizes
 pages and replaces existing text in the new copy; the source remains unchanged.
@@ -111,14 +142,17 @@ image encoding.
 
 ## Set up and run the local AI review
 
-Install the two Ollama models selected for a 48 GB Apple Silicon Mac:
+Install the extractor and two Gemma reviewers:
 
 ```sh
 ./setup/ollama.sh
 ```
 
-Setup also creates `sec-ocr-review`, a local custom model that embeds the
-evidence-preservation rules without copying the underlying 32B weights.
+Setup pulls the original models directly, without creating custom aliases.
+The review instructions are bundled in `ocr/review-prompt.txt` and supplied
+with each structured review request. Rerun setup after upgrading; previously
+installed aliases are not deleted. Both models are installed, but
+advanced inference is invoked only when routing requires it.
 
 Review all page images and initial blocks. The output is JSONL so an interrupted
 long run can resume without losing completed pages:

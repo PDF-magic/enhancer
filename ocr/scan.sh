@@ -4,7 +4,7 @@ set -euo pipefail
 
 usage() {
     cat <<'EOF'
-Usage: ./ocr/scan.sh INPUT.pdf [OUTPUT.pdf] [--skip-text|--force-ocr] [--ai-review] [--extract-model MODEL] [--review-model MODEL] [metadata options]
+Usage: ./ocr/scan.sh INPUT.pdf [OUTPUT.pdf] [--skip-text|--force-ocr] [--ai-review] [--extract-model MODEL] [--review-model MODEL] [--adaptive-review|--no-adaptive-review] [--advanced-review-model MODEL] [--review-similarity FRACTION] [metadata options]
 
 Create a searchable, tagged PDF from an English-language scanned PDF. If
 OUTPUT.pdf is omitted, the output is written beside the input as
@@ -15,6 +15,8 @@ Use --skip-text for mixed documents to preserve pages that already have text.
 Use --force-ocr to replace the text layer on every page, including existing OCR.
 Use --ai-review to apply local Ollama OCR extraction and review afterward.
 Use --extract-model and --review-model to override the default Ollama models.
+AI review routes difficult pages to an advanced reviewer by default.
+Use --no-adaptive-review to use a single reviewer.
 Set PDF_MAGIC_PERFORMANCE=background, balanced, or maximum (default: background).
 Use --source-url URL to preserve the original document link in PDF metadata.
 Add optional --title, --author, --description, --tags (or --keywords),
@@ -64,12 +66,15 @@ while [[ $# -gt 0 ]]; do
             ocr_options+=("$1")
             ;;
         --ai-review) ai_review=true ;;
-        --extract-model|--review-model)
+        --adaptive-review) review_options+=("$1"); ai_review=true ;;
+        --no-adaptive-review) review_options+=("$1") ;;
+        --extract-model|--review-model|--advanced-review-model|--review-similarity)
             if [[ $# -lt 2 || -z "$2" || "$2" == --* ]]; then
                 printf "Provide a model after %s.\n" "$1" >&2
                 exit 2
             fi
             review_options+=("$1" "$2")
+            if [[ "$1" == --advanced-review-model ]]; then ai_review=true; fi
             shift
             ;;
         --source-url)

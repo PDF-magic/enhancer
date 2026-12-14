@@ -53,7 +53,7 @@ class ReviewPerformanceTests(unittest.TestCase):
 
     def test_successful_request_paces_without_changing_inference_options(self):
         for profile, expected in (("background", 10.0), ("balanced", 2.0), ("maximum", 0.0)):
-            for model, context, predict in (("deepseek-ocr:latest", 8192, 8192), ("sec-ocr-review:latest", 32768, 16384)):
+            for model, context, predict in (("deepseek-ocr:latest", 8192, 8192), ("gemma4:26b", 32768, 16384), ("gemma4:31b", 32768, 16384)):
                 with self.subTest(profile=profile, model=model), \
                      patch.dict(os.environ, {"PDF_MAGIC_PERFORMANCE": profile}), \
                      patch.object(review.time, "monotonic", side_effect=[0.0, 20.0]), \
@@ -66,3 +66,24 @@ class ReviewPerformanceTests(unittest.TestCase):
                         sleep.assert_called_once_with(expected)
                     else:
                         sleep.assert_not_called()
+
+
+    def test_review_prompt_is_sent_to_actual_models_but_not_extractor(self):
+        instructions = (Path(review.__file__).with_name("review-prompt.txt")).read_text(encoding="utf-8")
+        self.assertIn("Treat the supplied page image as authoritative.", instructions)
+        for model, schema in (("gemma4:26b", {"type": "object"}),
+                              ("gemma4:31b", {"type": "object"}),
+                              ("custom:latest", {"type": "object"}),
+                              ("deepseek-ocr:latest", "")):
+            with self.subTest(model=model), patch.dict(os.environ, {"PDF_MAGIC_PERFORMANCE": "maximum"}), \
+                 patch.object(review.urllib.request, "urlopen", return_value=BytesIO(b'{"message":{"content":"reviewed"}}')) as send:
+                review.ollama_chat("http://localhost/chat", model, "prompt", b"image", schema)
+                payload = json.loads(send.call_args.args[0].data)
+                self.assertEqual(payload["model"], model)
+                self.assertEqual(payload["messages"][-1]["role"], "user")
+                if schema:
+                    self.assertEqual(payload["messages"][0], {"role": "system", "content": instructions})
+                    self.assertEqual(payload["format"], schema)
+                else:
+                    self.assertEqual(len(payload["messages"]), 1)
+                    self.assertNotIn("format", payload)
