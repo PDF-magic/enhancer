@@ -86,6 +86,7 @@ class LogicalBlock:
     tag: str | None
     kind: str
     lines: list[OcrLine]
+    omit_ocr: bool = False
 
 
 def parse_args() -> argparse.Namespace:
@@ -545,6 +546,16 @@ def apply_review(
         "artifact": None,
     }
     reviewed_type = decision.get("type")
+    if reviewed_type == "noise":
+        notes = decision.get("notes")
+        if confidence < 0.98 or decision.get("text") != "" or not isinstance(notes, str) or not notes.strip():
+            return False, "scan noise removal requires 0.98 confidence and visual evidence"
+        if any(line.native for line in block.lines):
+            return False, "scan noise removal is only supported for the OCR layer"
+        block.kind = "artifact"
+        block.tag = None
+        block.omit_ocr = True
+        return True, None
     if reviewed_type in type_to_tag:
         block.kind = str(reviewed_type)
         block.tag = type_to_tag[str(reviewed_type)]
@@ -674,8 +685,20 @@ def rewrite_form(
 ) -> None:
     openings: dict[int, list[pikepdf.ContentStreamInstruction]] = {}
     closings: dict[int, list[pikepdf.ContentStreamInstruction]] = {}
+    omitted: set[int] = set()
     mcid = 0
     for block in blocks:
+        if block.omit_ocr:
+            invisible = False
+            for index in range(block.start, block.end + 1):
+                instruction = instructions[index]
+                operator = str(instruction.operator)
+                if operator in {"BT", "ET", "q", "Q"}:
+                    invisible = False
+                elif operator == "Tr":
+                    invisible = instruction.operands[0] == 3
+                elif invisible and operator in {"Tj", "TJ"}:
+                    omitted.add(index)
         if block.tag is None:
             opening = simple_instruction("BMC", [Name("/Artifact")])
         else:
@@ -687,7 +710,8 @@ def rewrite_form(
     rewritten: list[pikepdf.ContentStreamInstruction] = []
     for index, instruction in enumerate(instructions):
         rewritten.extend(openings.get(index, []))
-        rewritten.append(instruction)
+        if index not in omitted:
+            rewritten.append(instruction)
         rewritten.extend(closings.get(index, []))
     form.write(pikepdf.unparse_content_stream(rewritten))
 

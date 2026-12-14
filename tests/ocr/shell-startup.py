@@ -71,6 +71,8 @@ class OcrShellStartupTests(unittest.TestCase):
 
             second = subprocess.run(command, env=env, capture_output=True, text=True)
             self.assertEqual(second.returncode, 0, second.stderr)
+            self.assertEqual(output.with_suffix(".txt").read_text(), "content\n")
+            self.assertIn("Recognized word tokens: 1", second.stdout)
             self.assertEqual((directory / "renice-calls").read_text(), "renice\nrenice\n")
             self.assertEqual((checkpoint / "ocr-calls").read_text(), "ocr\n")
             self.assertEqual(output.with_suffix(".review.jsonl").read_text(), '{"page":1}\n{"page":2}\n')

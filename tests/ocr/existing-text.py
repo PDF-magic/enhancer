@@ -19,6 +19,25 @@ spec.loader.exec_module(tagger)
 
 
 class ExistingTextTests(unittest.TestCase):
+    def test_confirmed_scan_noise_removes_invisible_glyphs_only(self):
+        with pikepdf.Pdf.new() as pdf:
+            form = pdf.make_stream(
+                b"BT 3 Tr (stray) Tj ET BT 0 Tr (printed) Tj ET "
+                b"BT 3 Tr (42) Tj ET BT 3 Tr (title) Tj ET"
+            )
+            instructions = list(pikepdf.parse_content_stream(form))
+            noise = tagger.LogicalBlock(0, 7, "stray", "P", "body", [])
+            footer = tagger.LogicalBlock(8, 11, "42", None, "artifact", [])
+            title = tagger.LogicalBlock(12, 15, "title", "H1", "heading1", [])
+            decision = {"type": "noise", "text": "", "confidence": 0.9, "notes": "Blank scan area."}
+            self.assertFalse(tagger.apply_review(noise, "noise", {"noise": decision})[0])
+            self.assertFalse(noise.omit_ocr)
+            decision["confidence"] = 0.99
+            self.assertEqual(tagger.apply_review(noise, "noise", {"noise": decision}), (True, None))
+            tagger.rewrite_form(form, instructions, [noise, footer, title])
+            text = [str(i.operands[0]) for i in pikepdf.parse_content_stream(form) if str(i.operator) == "Tj"]
+            self.assertEqual(text, ["printed", "42", "title"])
+
     def test_retag_keeps_optional_content_scopes(self):
         with pikepdf.Pdf.new() as pdf:
             content = b'/OC /Layer BDC /P <</MCID 0>> BDC BT (visible) Tj ET EMC EMC /Artifact BMC 0 0 10 10 re f EMC'
