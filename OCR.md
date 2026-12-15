@@ -38,10 +38,11 @@ and apply the local AI review in one run:
 ./ocr/scan.sh SOURCE.pdf NEW-AI-OCR.pdf --force-ocr --ai-review
 ```
 
-To use different locally installed Ollama models for the two stages, add
-`--extract-model MODEL` and `--review-model MODEL` to the same command. Both
-models must support the image input and output format expected by their stage.
-The default extractor is unchanged; AI review uses adaptive Gemma reviewers.
+[PaddleOCR-VL 1.8](https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.8)
+extracts page text locally. AI review uses adaptive Gemma reviewers through
+Ollama. Use `--extract-model MODEL` to choose an Ollama extractor or
+`--review-model MODEL` to choose the standard reviewer. Each model must
+support image input and the output format expected by its stage.
 
 ### Adaptive page review
 
@@ -142,23 +143,25 @@ image encoding.
 
 ## Set up and run the local AI review
 
-Install the extractor and two Gemma reviewers:
+Install the PaddleOCR runtime and the two Gemma reviewers:
 
 ```sh
+./setup/paddleocr.sh
 ./setup/ollama.sh
 ```
 
-Setup pulls the original models directly, without creating custom aliases.
+The first AI review with PaddleOCR also sets up its runtime automatically.
+PaddleOCR downloads its weights on first use. The Ollama setup pulls the
+original model tags and includes DeepSeek OCR as an alternative extractor.
 The review instructions are bundled in `ocr/review-prompt.txt` and supplied
-with each structured review request. Rerun setup after upgrading; previously
-installed aliases are not deleted. Both models are installed, but
-advanced inference is invoked only when routing requires it.
+with each structured review request. Advanced inference runs when routing
+requires it.
 
 Review all page images and initial blocks. The output is JSONL so an interrupted
 long run can resume without losing completed pages:
 
 ```sh
-./ocr/review.py \
+.venv-paddleocr/bin/python ./ocr/review.py \
   INITIAL-TAGGED.pdf \
   INITIAL-TAGGED.tagging.json \
   REVIEW-v1.jsonl

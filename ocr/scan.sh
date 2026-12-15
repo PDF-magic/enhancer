@@ -13,8 +13,8 @@ written beside the output for searching and review. OCR lines are grouped into
 logical paragraphs, and likely section headings are tagged as H1 or H2.
 Use --skip-text for mixed documents to preserve pages that already have text.
 Use --force-ocr to replace the text layer on every page, including existing OCR.
-Use --ai-review to apply local Ollama OCR extraction and review afterward.
-Use --extract-model and --review-model to override the default Ollama models.
+Use --ai-review to apply local PaddleOCR-VL extraction and Ollama review afterward.
+Use --extract-model and --review-model to choose other models.
 AI review routes difficult pages to an advanced reviewer by default.
 Use --no-adaptive-review to use a single reviewer.
 Set PDF_MAGIC_PERFORMANCE=background, balanced, or maximum (default: background).
@@ -53,6 +53,7 @@ if (( priority > 0 )); then
 fi
 metadata_options=()
 review_options=()
+extract_model="PaddlePaddle/PaddleOCR-VL-1.8"
 ocr_mode=""
 ai_review=false
 while [[ $# -gt 0 ]]; do
@@ -74,6 +75,7 @@ while [[ $# -gt 0 ]]; do
                 exit 2
             fi
             review_options+=("$1" "$2")
+            if [[ "$1" == --extract-model ]]; then extract_model=$2; fi
             if [[ "$1" == --advanced-review-model ]]; then ai_review=true; fi
             shift
             ;;
@@ -173,6 +175,13 @@ else
     fi
 fi
 
+review_python=("${tagger_python[@]}")
+if "$ai_review" && [[ "$extract_model" == "PaddlePaddle/PaddleOCR-VL-1.8" ]]; then
+    printf 'PDF_MAGIC_PROGRESS paddleocr\n'
+    /bin/bash "$repo_dir/setup/paddleocr.sh"
+    review_python=("$repo_dir/.venv-paddleocr/bin/python")
+fi
+
 input_pages=$(qpdf --warning-exit-0 --show-npages "$input")
 checkpoint=""
 if "$ai_review"; then
@@ -236,7 +245,7 @@ fi
 
 if "$ai_review"; then
     printf 'PDF_MAGIC_PROGRESS review %s\n' "$input_pages"
-    "${tagger_python[@]}" "$script_dir/review.py" \
+    "${review_python[@]}" "$script_dir/review.py" \
         "$tagged_output" "$initial_report" "$review_report" ${resume_review[@]+"${resume_review[@]}"} ${review_options[@]+"${review_options[@]}"}
     reviewed_output="$tagging_dir/reviewed.pdf"
     printf 'PDF_MAGIC_PROGRESS finalizing\n'

@@ -1,4 +1,5 @@
 """Performance profiles preserve model settings and pace review requests."""
+from argparse import Namespace
 import importlib.util
 import json
 from io import BytesIO
@@ -6,6 +7,7 @@ import os
 import tempfile
 import time
 from pathlib import Path
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -15,6 +17,32 @@ spec.loader.exec_module(review)
 
 
 class ReviewPerformanceTests(unittest.TestCase):
+    def test_paddle_extraction_uses_local_page_image(self):
+        args = Namespace(skip_extractor=False, extract_model=review.PADDLEOCR_MODEL)
+        image_path = Path("page.png")
+        with (
+            patch.object(review, "paddleocr_pipeline") as pipeline,
+            patch.object(review, "ollama_chat") as ollama,
+            patch.object(review.time, "monotonic", side_effect=[0, 20]),
+            patch.object(review.time, "sleep") as sleep,
+            patch.dict(os.environ, {"PDF_MAGIC_PERFORMANCE": "balanced"}),
+        ):
+            predict = pipeline.return_value.predict
+            predict.return_value = iter([SimpleNamespace(markdown={"markdown_texts": "Page text"})])
+            self.assertEqual(review.extract_visual_text(args, b"image", image_path), "Page text")
+            predict.assert_called_once_with(str(image_path))
+            sleep.assert_called_once_with(2)
+            ollama.assert_not_called()
+
+    def test_custom_extractor_still_uses_ollama(self):
+        args = Namespace(skip_extractor=False, extract_model="custom:latest", endpoint="http://localhost/chat")
+        with patch.object(review, "paddleocr_pipeline") as pipeline, patch.object(
+            review, "ollama_chat", return_value="<|token|>Page text"
+        ) as ollama:
+            self.assertEqual(review.extract_visual_text(args, b"image", Path("page.png")), "Page text")
+            self.assertEqual(ollama.call_args.args[:2], (args.endpoint, args.extract_model))
+            pipeline.assert_not_called()
+
     def test_pause_waits_for_resume_and_reports_both_states(self):
         with tempfile.TemporaryDirectory() as folder:
             lease = Path(folder) / "pause"

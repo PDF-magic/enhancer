@@ -17,6 +17,7 @@ import urllib.error
 import urllib.request
 from collections import defaultdict
 from difflib import SequenceMatcher
+from functools import cache
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -25,7 +26,8 @@ from ocr.punctuation import tilde_candidates
 
 
 DEFAULT_REVIEW_MODEL = "gemma4:26b"
-DEFAULT_EXTRACT_MODEL = "deepseek-ocr:latest"
+PADDLEOCR_MODEL = "PaddlePaddle/PaddleOCR-VL-1.8"
+DEFAULT_EXTRACT_MODEL = PADDLEOCR_MODEL
 STANDARD_REVIEW_MODEL = DEFAULT_REVIEW_MODEL
 ADVANCED_REVIEW_MODEL = "gemma4:31b"
 OLLAMA_RETRY_DELAYS = (2, 5, 15, 30)
@@ -220,11 +222,26 @@ def render_page(pdf: Path, page: int, output: Path, dpi: int) -> bytes:
     return output.read_bytes()
 
 
-def extract_visual_text(
-    args: argparse.Namespace, image: bytes, page: int
-) -> str:
+@cache
+def paddleocr_pipeline():
+    try:
+        from paddleocr import PaddleOCRVL
+    except ImportError:
+        raise SystemExit("Run ./setup/paddleocr.sh and use .venv-paddleocr/bin/python for PaddleOCR-VL.") from None
+    return PaddleOCRVL(pipeline_version="v1.8", device="cpu")
+
+
+def extract_visual_text(args: argparse.Namespace, image: bytes, image_path: Path) -> str:
     if args.skip_extractor:
         return ""
+    if args.extract_model == PADDLEOCR_MODEL:
+        started = time.monotonic()
+        results = paddleocr_pipeline().predict(str(image_path))
+        text = "\n\n".join(result.markdown["markdown_texts"] for result in results).strip()
+        cooldown = review_cooldown(time.monotonic() - started)
+        if cooldown:
+            time.sleep(cooldown)
+        return text
     prompt = (
         "Transcribe this historical scanned page exactly. Preserve names, initials, "
         "punctuation, numbers, currency, percentages, table rows, and reading order. "
@@ -572,7 +589,7 @@ def main() -> int:
                 wait_if_paused()
                 image = render_page(args.pdf, page, image_path, args.dpi)
                 try:
-                    visual_text = extract_visual_text(args, image, page)
+                    visual_text = extract_visual_text(args, image, image_path)
                     record = route_review(args, image, page, by_page[page], visual_text)
                 except OllamaRequestError as error:
                     raise SystemExit(f"Page {page}: {error}. Completed page reviews were saved.") from None
