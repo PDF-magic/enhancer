@@ -305,9 +305,13 @@ and is not reused by the forced-OCR benchmark.
 
 The harness retains both derivative PDFs, sidecars, review JSONL, logs, and a
 results.json report with runtimes, source SHA-256, actual selected models,
-word-score coverage, and exact printed-phrase counts. With a manual reference,
-it additionally measures word errors and fails if AI review worsens them.
-It also fails on missing required phrases, absent review decisions, unreviewed
-blocks, or absent raster word scores. A phrase-only run is a targeted
+word-score coverage, per-page word counts and review coverage, and exact
+printed-phrase counts. The report maps subset page numbers back to the source
+PDF indices. With a manual reference, it records the transcription's SHA-256,
+measures word errors, and fails if AI review worsens them. It also fails on
+missing required phrases, absent review decisions, unreviewed blocks, missing
+raster scores on any text-bearing page, duplicate or invalid review records,
+or pages that lose all candidate text. Blank pages do not require review.
+A phrase-only run is a targeted
 preservation check, not an accuracy benchmark. No model-heavy test runs on
 ordinary GitHub-hosted CI; CI tests the harness itself using simulated commands.

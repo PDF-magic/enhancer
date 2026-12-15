@@ -36,14 +36,58 @@ def phrase_count(text, phrase):
     return len(re.findall(pattern, " ".join(text.split())))
 
 
-def review_stats(path):
-    records = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
-    decisions = [decision for record in records for decision in record["decisions"]]
+def scored_words(decisions):
     words = [word for decision in decisions for word in decision.get("word_ocr", [])]
     scored = [word["confidence"] for word in words
               if type(word.get("confidence")) in (int, float) and 0 <= word["confidence"] <= 1]
+    return words, scored
+
+
+def tagged_pages(path, expected_pages):
+    report = json.loads(path.read_text(encoding="utf-8"))
+    if report["pages"] != expected_pages:
+        raise ValueError(f"Expected {expected_pages} tagged pages, got {report['pages']}")
+    pages = {page: [] for page in range(1, expected_pages + 1)}
+    for block in report["blocks"]:
+        if type(block["page"]) is not int or block["page"] not in pages:
+            raise ValueError("Invalid page number in tagging report")
+        if block["type"] != "artifact" and block["text"].strip():
+            pages[block["page"]].append(block["text"])
+    return {page: "\n\n".join(blocks) for page, blocks in pages.items()}
+
+
+def review_stats(path, expected_text_pages=None, expected_pages=None):
+    records = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    decisions = [decision for record in records for decision in record["decisions"]]
+    words, scored = scored_words(decisions)
+    by_page = {}
+    for record in records:
+        page = record["page"]
+        if (type(page) is not int or page < 1
+                or (expected_pages is not None and page > expected_pages)):
+            raise ValueError("Invalid review page number")
+        if page in by_page:
+            raise ValueError(f"Duplicate review record for page {page}")
+        page_words, page_scores = scored_words(record["decisions"])
+        by_page[page] = {
+            "page": page,
+            "reviewed_blocks": len(record["decisions"]),
+            "unreviewed_blocks": len(record.get("unreviewed_block_ids", [])),
+            "word_ocr_status": record.get("word_ocr_status"),
+            "recorded_word_tokens": len(page_words),
+            "scored_word_tokens": len(page_scores),
+            "word_tokens_at_least_0_95": sum(score >= 0.95 for score in page_scores),
+        }
+    required = set(expected_text_pages or ())
     return {
         "pages_with_review_records": len(records),
+        "missing_review_pages": sorted(required - by_page.keys()),
+        "pages_without_decisions": sorted(page for page in required & by_page.keys()
+                                          if not by_page[page]["reviewed_blocks"]),
+        "pages_without_word_scores": sorted(page for page in required & by_page.keys()
+                                            if not by_page[page]["scored_word_tokens"]
+                                            or by_page[page]["word_ocr_status"] != "ok"),
+        "per_page": [by_page[page] for page in sorted(by_page)],
         "reviewed_blocks": len(decisions),
         "unreviewed_blocks": sum(len(record.get("unreviewed_block_ids", [])) for record in records),
         "extract_models": sorted({str(record.get("extract_model")) for record in records}),
@@ -74,6 +118,13 @@ def evaluate(baseline, candidate, reference, phrases, stats):
         failures.append("Some OCR blocks were not reviewed")
     if not stats["scored_word_tokens"]:
         failures.append("No independent raster word scores recorded")
+    for key, message in (
+        ("missing_review_pages", "Missing review records on pages"),
+        ("pages_without_decisions", "No review decisions on pages"),
+        ("pages_without_word_scores", "Missing independent raster scores on pages"),
+    ):
+        if stats.get(key):
+            failures.append(f"{message}: {stats[key]}")
     return {"word_error_comparison": errors, "phrase_checks": checks,
             "review": stats, "failures": failures, "passed": not failures}
 
@@ -116,7 +167,12 @@ def main(argv=None):
     for key in ("PDF_MAGIC_REVIEW_CHECKPOINT", "PDF_MAGIC_PAUSE_LEASE"):
         environment.pop(key, None)
     original_hash = digest(source)
+    first, _, last = args.pages.partition("-")
+    first, last = int(first), int(last or first)
+    expected_pages = last - first + 1
     report = {"source_sha256": original_hash, "pdf_pages": args.pages,
+              "reference_sha256": hashlib.sha256(reference.encode("utf-8")).hexdigest()
+              if reference is not None else None,
               "performance_profile": environment.get("PDF_MAGIC_PERFORMANCE", "background")}
     subset = out / "sample.pdf"
     baseline = out / "baseline.pdf"
@@ -139,11 +195,27 @@ def main(argv=None):
         report["ai_seconds"] = run_command(
             base_command + [str(candidate), "--force-ocr", "--ai-review"] + options,
             out / "ai-reviewed.log", environment, args.timeout)
-        stats = review_stats(candidate.with_suffix(".review.jsonl"))
+        baseline_pages = tagged_pages(baseline.with_suffix(".tagging.json"), expected_pages)
+        candidate_pages = tagged_pages(candidate.with_suffix(".tagging.json"), expected_pages)
+        # Use the union: losing all candidate text cannot exempt a baseline
+        # text-bearing page from review, and true blank pages need no scores.
+        required = {page for page in baseline_pages
+                    if baseline_pages[page].strip() or candidate_pages[page].strip()}
+        stats = review_stats(candidate.with_suffix(".review.jsonl"), required, expected_pages)
+        report["page_coverage"] = [
+            {"subset_page": page, "source_pdf_page": first + page - 1,
+             "baseline_words": len(baseline_pages[page].split()),
+             "candidate_words": len(candidate_pages[page].split())}
+            for page in baseline_pages
+        ]
         report.update(evaluate(baseline.with_suffix(".txt").read_text(encoding="utf-8"),
                                candidate.with_suffix(".txt").read_text(encoding="utf-8"),
                                reference, args.require_phrase, stats))
-    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        for page in sorted(required):
+            if not candidate_pages[page].strip():
+                report["failures"].append(f"Candidate lost all text on subset page {page}")
+        report["passed"] = not report["failures"]
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
         report.update(passed=False, failures=[str(error)])
     finally:
         report["source_unchanged"] = digest(source) == original_hash

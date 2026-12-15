@@ -54,10 +54,14 @@ def test_full_command_contract_and_report(tmp_path, monkeypatch):
         else:
             target = Path(command[3])
             target.write_bytes(b"output fixture")
-            target.with_suffix(".txt").write_text("floundernig" if "--ai-review" in command else "floundering")
+            recognized = "floundernig" if "--ai-review" in command else "floundering"
+            target.with_suffix(".txt").write_text(recognized)
+            target.with_suffix(".tagging.json").write_text(json.dumps({
+                "pages": 1, "blocks": [{"page": 1, "type": "body", "text": recognized}],
+            }))
             if "--ai-review" in command:
                 target.with_suffix(".review.jsonl").write_text(json.dumps({
-                    "extract_model": "extract", "review_model": "review",
+                    "page": 1, "extract_model": "extract", "review_model": "review",
                     "word_ocr_status": "ok", "unreviewed_block_ids": [],
                     "decisions": [{"word_ocr": [{"confidence": 0.97}]}],
                 }) + "\n")
@@ -73,3 +77,43 @@ def test_full_command_contract_and_report(tmp_path, monkeypatch):
     assert calls[2][-3:] == ["--ai-review", "--review-model", "custom"]
     assert report["review"]["word_tokens_at_least_0_95"] == 1
     assert report["word_error_comparison"] is None
+
+
+def test_page_coverage_cannot_be_hidden_by_aggregate_scores(tmp_path):
+    report = tmp_path / "review.jsonl"
+    report.write_text(json.dumps({
+        "page": 1, "word_ocr_status": "ok", "decisions": [
+            {"word_ocr": [{"confidence": 0.99}]}],
+    }) + "\n" + json.dumps({
+        "page": 3, "word_ocr_status": "unavailable", "decisions": [
+            {"word_ocr": [{"confidence": 0.99}]}],
+    }) + "\n")
+    metrics = stress.review_stats(report, {1, 2, 3}, 4)
+    assert metrics["missing_review_pages"] == [2]
+    assert metrics["pages_without_word_scores"] == [3]
+    assert metrics["scored_word_tokens"] == 2
+    assert metrics["per_page"][0]["word_tokens_at_least_0_95"] == 1
+    result = stress.evaluate("same text", "same text", "same text", [], metrics)
+    assert not result["passed"]
+    assert len(result["failures"]) == 2
+
+
+@pytest.mark.parametrize("pages", [[1, 1], [0], [3], [True]])
+def test_invalid_review_page_records(tmp_path, pages):
+    report = tmp_path / "review.jsonl"
+    report.write_text("\n".join(json.dumps({"page": page, "decisions": []})
+                                 for page in pages))
+    with pytest.raises(ValueError, match="review"):
+        stress.review_stats(report, {1}, 2)
+
+
+def test_tagged_pages_keep_blank_pages_and_ignore_artifacts(tmp_path):
+    report = tmp_path / "tagging.json"
+    report.write_text(json.dumps({"pages": 3, "blocks": [
+        {"page": 1, "type": "body", "text": "first"},
+        {"page": 3, "type": "artifact", "text": "ignored"},
+        {"page": 3, "type": "body", "text": "last"},
+    ]}))
+    assert stress.tagged_pages(report, 3) == {1: "first", 2: "", 3: "last"}
+    with pytest.raises(ValueError, match="Expected 4 tagged pages"):
+        stress.tagged_pages(report, 4)
