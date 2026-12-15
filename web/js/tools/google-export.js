@@ -21,7 +21,7 @@ export const googleExport = {
     if (!/^[A-Za-z0-9_-]+$/.test(bookId)) {
       throw new Error("Book ID may contain only letters, numbers, underscores, or hyphens.");
     }
-    const parts = ["python3", "export-google-book.py", shellQuote(bookId)];
+    const parts = ["python3", "export/google.py", shellQuote(bookId)];
     optionalFlag(parts, "--output-dir", values.outputDir);
     optionalFlag(parts, "--output-pdf", values.outputPdf);
     for (const [name, flag, label] of [

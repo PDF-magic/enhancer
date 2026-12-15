@@ -1,4 +1,4 @@
-"""Browser regressions; run with .venv/bin/python -m unittest discover -s tests."""
+"""Browser regressions; run with .venv/bin/python -m pytest."""
 import importlib.util
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 from playwright.sync_api import sync_playwright
 
 spec = importlib.util.spec_from_file_location(
-    "exporter", Path(__file__).resolve().parents[1] / "export-google-book.py"
+    "exporter", Path(__file__).resolve().parents[2] / "export/google.py"
 )
 exporter = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(exporter)

@@ -4,11 +4,11 @@ import sys
 import unittest
 
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from ocr_spelling import preserve_source_spellings
+from ocr.spelling import preserve_source_spellings
 
-spec = importlib.util.spec_from_file_location("spelling_tagger", ROOT / "tag-ocr-pdf.py")
+spec = importlib.util.spec_from_file_location("spelling_tagger", ROOT / "ocr" / "tag.py")
 tagger = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = tagger
 spec.loader.exec_module(tagger)
@@ -55,6 +55,41 @@ class SourceSpellingTests(unittest.TestCase):
         }})
         self.assertEqual(block.text, "Paid $650,000.")
         self.assertIn("sensitive text change rejected", warning)
+
+
+def test_final_review_preserves_spelling_by_id_after_routing():
+    import argparse
+    from unittest.mock import patch
+    spec = importlib.util.spec_from_file_location("spelling_reviewer", ROOT / "ocr" / "review.py")
+    reviewer = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(reviewer)
+    blocks = [{"id": "a", "text": "first"}, {"id": "b", "text": "adition"}]
+    record = {"decisions": [{"id": "b", "text": "addition", "notes": ""}],
+              "unreviewed_block_ids": ["a"]}
+    with patch.object(reviewer, "review_page", return_value=record):
+        result = reviewer.route_review(argparse.Namespace(review_model="single"), b"", 1, blocks, "")
+    assert result["decisions"][0]["text"] == "adition"
+    assert result["decisions"][0]["preserved_spellings"] == [{"source": "adition", "proposed": "addition"}]
+    assert result["unreviewed_block_ids"] == ["a"]
+
+
+def test_raw_protected_change_still_escalates_before_guard():
+    import argparse
+    from unittest.mock import patch
+    spec = importlib.util.spec_from_file_location("spelling_routing_reviewer", ROOT / "ocr" / "review.py")
+    reviewer = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(reviewer)
+    blocks = [{"id": "a", "text": "Mdember", "type": "body", "protected_tokens": ["Mdember"], "position": {}}]
+    def proposal(model):
+        return {"review_model": model, "decisions": [{"id": "a", "type": "body", "text": "Member",
+                "confidence": 1.0, "notes": "", "sensitive_change_evidence": "", "tilde_corrections": []}],
+                "unreviewed_block_ids": []}
+    config = argparse.Namespace(review_model="standard", advanced_review_model="advanced", review_similarity=0.97)
+    with patch.object(reviewer, "review_page", side_effect=[proposal("standard"), proposal("advanced")]) as run:
+        result = reviewer.route_review(config, b"", 1, blocks, "Mdember")
+    assert run.call_count == 2
+    assert "proposed-protected-change" in result["review_reasons"]
+    assert result["decisions"][0]["text"] == "Mdember"
 
 
 if __name__ == "__main__":
