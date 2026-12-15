@@ -1,0 +1,84 @@
+"""No model weights required: exercise AI region-to-PDF pipeline using fixtures."""
+import importlib.util
+import os
+import subprocess
+import sys
+import json
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+from PIL import Image
+
+ocrmypdf = pytest.importorskip("ocrmypdf")
+from ocrmypdf import OcrClass
+
+PLUGIN = Path(__file__).resolve().parents[2] / "ocr" / "ai-ocr-plugin.py"
+spec = importlib.util.spec_from_file_location("enhancer_ai_ocr", PLUGIN)
+plugin = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(plugin)
+
+
+def test_model_regions_build_text_and_positions(tmp_path):
+    image = tmp_path / "page.png"
+    Image.new("RGB", (1000, 1000), "white").save(image, dpi=(300, 300))
+    with patch.object(plugin, "paddle_regions", return_value=[([10, 20, 510, 120], "AI text\nSecond line")]) as paddle, patch.object(plugin, "ollama_regions") as ollama, patch.dict(os.environ, {"PDF_MAGIC_AI_EXTRACT_MODEL": plugin.review.PADDLEOCR_MODEL}):
+        page, text = plugin.AiOcrEngine.generate_ocr(image, None)
+    assert page.ocr_class == OcrClass.PAGE
+    assert text == "AI text\nSecond line\n"
+    assert len(page.lines) == 2
+    assert len(page.words) == 4
+    paddle.assert_called_once_with(image)
+    ollama.assert_not_called()
+
+
+def test_custom_extractor_never_runs_paddle(tmp_path):
+    image = tmp_path / "page.png"
+    Image.new("RGB", (100, 100), "white").save(image)
+    with patch.object(plugin, "ollama_regions", return_value=[([1, 1, 90, 10], "Custom")]) as ollama, patch.object(plugin, "paddle_regions") as paddle, patch.dict(os.environ, {"PDF_MAGIC_AI_EXTRACT_MODEL": "custom:latest"}):
+        _, text = plugin.AiOcrEngine.generate_ocr(image, None)
+    assert text == "Custom\n"
+    ollama.assert_called_once_with(image, "custom:latest", 100, 100)
+    paddle.assert_not_called()
+
+
+def test_invalid_boxes_are_not_silently_replaced():
+    with pytest.raises(ValueError):
+        plugin.region_lines([([50, 20, 10, 100], "text")], 100, 100)
+
+def test_ai_plugin_grafts_searchable_text_and_tagger_reads_it(tmp_path):
+    """Exercise the actual OCRmyPDF CLI and the existing tagger, no Tesseract."""
+    pytest.importorskip("pypdfium2")
+    from pdfminer.high_level import extract_text
+
+    source = tmp_path / "source.pdf"
+    output = tmp_path / "ocr.pdf"
+    tagged = tmp_path / "tagged.pdf"
+    report = tmp_path / "tagging.json"
+    Image.new("RGB", (1000, 1000), "white").save(source, resolution=300)
+    # The fixture provides a deterministic model result, but keeps the actual
+    # engine selection, OCR tree, PDF renderer, grafting, and tagger in play.
+    fixture = tmp_path / "fixture_engine.py"
+    fixture.write_text(
+        "import importlib.util\n"
+        "from ocrmypdf import hookimpl\n"
+        f"spec = importlib.util.spec_from_file_location('enhancer_ai_ocr', {str(PLUGIN)!r})\n"
+        "module = importlib.util.module_from_spec(spec)\n"
+        "spec.loader.exec_module(module)\n"
+        "module.paddle_regions = lambda image: [([100, 200, 800, 260], 'Primary AI text')]\n"
+        "@hookimpl(tryfirst=True)\n"
+        "def get_ocr_engine(options):\n"
+        "    return module.get_ocr_engine(options)\n"
+    )
+    env = {**os.environ, "PDF_MAGIC_AI_EXTRACT_MODEL": plugin.review.PADDLEOCR_MODEL}
+    subprocess.run([sys.executable, "-m", "ocrmypdf", "--plugin", str(fixture),
+                    "--ocr-engine", "none", "--pdf-renderer", "fpdf2",
+                    "--rasterizer", "pypdfium", "--jobs", "1",
+                    "--output-type", "pdf", "--optimize", "0",
+                    str(source), str(output)], env=env, check=True)
+    assert "Primary AI text" in " ".join(extract_text(output).split())
+    subprocess.run([sys.executable, str(PLUGIN.with_name("tag.py")),
+                    str(output), str(tagged), "--report", str(report)], check=True)
+    assert "Primary AI text" in " ".join(
+        block["text"] for block in json.loads(report.read_text())["blocks"]
+    )

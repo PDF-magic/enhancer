@@ -38,19 +38,25 @@ and apply the local AI review in one run:
 ./ocr/scan.sh SOURCE.pdf NEW-AI-OCR.pdf --force-ocr --ai-review
 ```
 
-AI review uses the existing Ollama server. With no explicit model, Enhancer
-queries its installed models and selects a vision-capable model for both
-extraction and review. Only if the server reports an entirely empty model
-catalog does Enhancer download the recommended default, `gemma4:26b`.
+AI-assisted OCR uses PaddleOCR-VL 1.8 to create the primary searchable text
+layer from page images and layout boxes. OCRmyPDF handles page rasterization
+and PDF grafting using Enhancer's custom AI recognition plugin, not Tesseract.
+Ollama then reviews the AI-produced blocks against the original page images.
+Ordinary OCR without `--ai-review` retains Tesseract. With no explicit reviewer,
+Enhancer discovers compatible installed Ollama models. Only if the server
+reports an entirely empty model catalog does Enhancer download the recommended
+default, `gemma4:26b`.
 Existing models (including text-only models) are never a reason to download a
 default. Explicit Ollama model selections are respected without substitution.
 Enhancer does not override model context, generation, thinking, or residency
 settings.
-Use `--extract-model MODEL` to select a different extractor, including
-[PaddleOCR-VL 1.8](https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.8)
-(`--extract-model PaddlePaddle/PaddleOCR-VL-1.8`), or `--review-model MODEL`
-to select an installed reviewer. Extractors must support image input and plain
-text output; reviewers must also support structured JSON review responses.
+The default extractor is [PaddleOCR-VL 1.8](https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.8).
+Use `--extract-model MODEL` for a different installed Ollama vision model
+capable of returning structured text and normalized layout boxes, or
+`--review-model MODEL` for a different reviewer. PaddleOCR supplies region
+boxes; within a multiline region, line and word positions are approximated
+from its text and region extent, not represented as exact model-detected
+word boxes. Reviewers must support structured JSON responses.
 
 ### Adaptive page review
 
@@ -164,10 +170,14 @@ Check the configured server with `./setup/ollama.sh`. If it has no models,
 this downloads the recommended default; otherwise it leaves every installed
 model alone. If none of the existing models support vision, choose or install
 a compatible model yourself. AI review checks server availability before OCR.
-For optional PaddleOCR extraction, run `./setup/paddleocr.sh` and
-explicitly select `PaddlePaddle/PaddleOCR-VL-1.8`. Its runtime is set up
-automatically by the scan wrapper only when explicitly selected, and PaddleOCR
-downloads its weights on first use.
+The default PaddleOCR runtime and the isolated OCRmyPDF plugin environment
+are prepared automatically by the scan wrapper; PaddleOCR downloads its
+weights on first use. A custom Ollama extractor uses an isolated environment
+without PaddleOCR. Primary AI extraction runs once per page; the review
+pass uses the existing text blocks and page image without duplicating the
+extractor call. Transcript-agreement routing is only used when an independent
+extractor transcript is available. Versioned AI checkpoints cannot reuse
+legacy Tesseract output.
 The review instructions are bundled in `ocr/review-prompt.txt` and supplied
 with each structured review request. Advanced inference runs when routing
 requires it.
@@ -176,7 +186,7 @@ Review all page images and initial blocks. The output is JSONL so an interrupted
 long run can resume without losing completed pages:
 
 ```sh
-python3 ./ocr/review.py \
+.venv-paddleocr/bin/python ./ocr/review.py \
   INITIAL-TAGGED.pdf \
   INITIAL-TAGGED.tagging.json \
   REVIEW-v1.jsonl
