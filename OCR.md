@@ -38,31 +38,38 @@ and apply the local AI review in one run:
 ./ocr/scan.sh SOURCE.pdf NEW-AI-OCR.pdf --force-ocr --ai-review
 ```
 
+AI review uses the existing Ollama server. With no explicit model, Enhancer
+queries its installed models and selects a vision-capable model for both
+extraction and review. It does not download models, modify the server, or
+override model context, generation, thinking, or residency settings.
+Use `--extract-model MODEL` to select a different extractor, including
 [PaddleOCR-VL 1.8](https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.8)
-extracts page text locally. AI review uses adaptive Gemma reviewers through
-Ollama. Use `--extract-model MODEL` to choose an Ollama extractor or
-`--review-model MODEL` to choose the standard reviewer. Each model must
-support image input and the output format expected by its stage.
+(`--extract-model PaddlePaddle/PaddleOCR-VL-1.8`), or `--review-model MODEL`
+to select an installed reviewer. Extractors must support image input and plain
+text output; reviewers must also support structured JSON review responses.
 
 ### Adaptive page review
 
-Install the bundled local reviewers and run AI review (adaptive by default):
+Use your existing Ollama installation:
 
 ```sh
 ./setup/ollama.sh
 ./ocr/scan.sh SOURCE.pdf NEW-AI-OCR.pdf --force-ocr --ai-review
 ```
 
-The standard reviewer is `gemma4:26b`, and the advanced reviewer is
-`gemma4:31b`. Both use their original Ollama model names. Enhancer supplies the
-same bundled evidence-preserving system prompt to every review request,
-including custom model overrides. Override either
-with `--review-model` or `--advanced-review-model`. Use `--no-adaptive-review`
-for a single reviewer; `--adaptive-review` remains accepted explicitly.
-Selecting `gemma4:31b` alone also uses that model for every page, unless a
-different advanced reviewer is explicitly supplied.
-The same options work with `ocr/review.py`. `--review-similarity` changes the
-minimum normalized transcript agreement (default 0.97).
+Automatic selection orders reported local vision models by installed size,
+using the smallest as the standard reviewer and the largest as the optional
+advanced reviewer. Size is only a rough resource proxy, not a quality rating.
+With only one compatible model, review uses that model throughout. Explicit
+`--review-model` selection uses a single reviewer unless `--adaptive-review`
+or `--advanced-review-model MODEL` is also provided. Use
+`--no-adaptive-review` to disable escalation. Older servers without capability
+metadata can be used by explicitly specifying compatible models.
+Enhancer supplies the same evidence-preserving system prompt to every reviewer.
+The same options work with `ocr/review.py`. The endpoint defaults to
+`OLLAMA_HOST` (or localhost:11434); `--endpoint URL` overrides it with a full
+Ollama chat URL. `--review-similarity` changes the minimum normalized transcript
+agreement (default 0.97).
 
 Pages with transcript disagreement, missing extraction, table blocks,
 possible overlapping columns, unreadable characters, ambiguous tildes, or
@@ -143,16 +150,12 @@ image encoding.
 
 ## Set up and run the local AI review
 
-Install the PaddleOCR runtime and the two Gemma reviewers:
-
-```sh
-./setup/paddleocr.sh
-./setup/ollama.sh
-```
-
-The first AI review with PaddleOCR also sets up its runtime automatically.
-PaddleOCR downloads its weights on first use. The Ollama setup pulls the
-original model tags and includes DeepSeek OCR as an alternative extractor.
+Check your existing Ollama models with `./setup/ollama.sh`. Install any
+compatible model of your choice using Ollama if necessary; Enhancer does not
+pull models. For optional PaddleOCR extraction, run `./setup/paddleocr.sh` and
+explicitly select `PaddlePaddle/PaddleOCR-VL-1.8`. Its runtime is set up
+automatically by the scan wrapper only when explicitly selected, and PaddleOCR
+downloads its weights on first use.
 The review instructions are bundled in `ocr/review-prompt.txt` and supplied
 with each structured review request. Advanced inference runs when routing
 requires it.
@@ -161,7 +164,7 @@ Review all page images and initial blocks. The output is JSONL so an interrupted
 long run can resume without losing completed pages:
 
 ```sh
-.venv-paddleocr/bin/python ./ocr/review.py \
+python3 ./ocr/review.py \
   INITIAL-TAGGED.pdf \
   INITIAL-TAGGED.tagging.json \
   REVIEW-v1.jsonl

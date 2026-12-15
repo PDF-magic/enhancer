@@ -1,5 +1,9 @@
 """Deterministic adaptive review routing without real model calls."""
 import argparse
+import json
+import os
+from io import BytesIO
+import pytest
 import importlib.util
 from pathlib import Path
 from unittest.mock import patch
@@ -72,29 +76,88 @@ def test_single_model_retains_existing_record_shape():
     run.assert_called_once()
 
 
-def test_default_cli_uses_bundled_gemma_reviewers():
-    with patch("sys.argv", ["review.py", "scan.pdf", "tags.json", "review.jsonl"]):
+BASE = ["review.py", "scan.pdf", "tags.json", "review.jsonl"]
+
+
+def test_default_cli_discovers_two_installed_reviewers():
+    with patch("sys.argv", BASE), patch.object(
+        review, "installed_vision_models", return_value=["small:latest", "large:latest"]
+    ):
         config = review.parse_args()
     assert config.adaptive_review
-    assert config.review_model == "gemma4:26b"
-    assert config.advanced_review_model == "gemma4:31b"
+    assert (config.review_model, config.advanced_review_model) == ("small:latest", "large:latest")
+    assert config.extract_model == "small:latest"
+
+
+def test_single_installed_model_needs_no_second_model():
+    with patch("sys.argv", BASE), patch.object(
+        review, "installed_vision_models", return_value=["custom:latest"]
+    ):
+        config = review.parse_args()
+    assert config.review_model == config.extract_model == "custom:latest"
+    assert not config.adaptive_review
+    assert config.advanced_review_model is None
+
+
+def test_empty_or_incompatible_catalog_reports_clear_error(capsys):
+    with patch("sys.argv", BASE), patch.object(review, "installed_vision_models", return_value=[]):
+        with pytest.raises(SystemExit) as error:
+            review.parse_args()
+    assert error.value.code == 2
+    assert "No suitable installed vision reviewer" in capsys.readouterr().err
 
 
 def test_cli_can_override_or_disable_adaptive_review():
-    base = ["review.py", "scan.pdf", "tags.json", "review.jsonl"]
-    with patch("sys.argv", base + ["--review-model", "custom", "--advanced-review-model", "hard"]):
+    with patch("sys.argv", BASE + ["--review-model", "custom", "--advanced-review-model", "hard"]):
         config = review.parse_args()
     assert (config.review_model, config.advanced_review_model) == ("custom", "hard")
-    with patch("sys.argv", base + ["--review-model", "custom", "--no-adaptive-review"]):
+    with patch("sys.argv", BASE + ["--review-model", "custom", "--no-adaptive-review"]):
         config = review.parse_args()
     assert config.review_model == "custom"
     assert config.advanced_review_model is None
 
 
-def test_selecting_default_advanced_model_alone_uses_single_review():
-    with patch("sys.argv", ["review.py", "scan.pdf", "tags.json", "review.jsonl",
-                            "--review-model", "gemma4:31b"]):
+def test_explicit_model_never_implicitly_selects_another():
+    with patch("sys.argv", BASE + ["--review-model", "custom:latest"]), patch.object(
+        review, "installed_vision_models"
+    ) as discover:
         config = review.parse_args()
-    assert config.review_model == "gemma4:31b"
+    assert config.review_model == config.extract_model == "custom:latest"
     assert not config.adaptive_review
-    assert config.advanced_review_model is None
+    discover.assert_not_called()
+
+
+def test_explicit_adaptive_mode_discovers_second_model():
+    with patch("sys.argv", BASE + ["--review-model", "custom", "--adaptive-review"]), patch.object(
+        review, "installed_vision_models", return_value=["custom", "alternative"]
+    ):
+        config = review.parse_args()
+    assert config.advanced_review_model == "alternative"
+
+
+def test_endpoint_respects_environment_and_explicit_override():
+    with patch.dict(os.environ, {"OLLAMA_HOST": "ollama.local:12345"}):
+        with patch("sys.argv", BASE + ["--review-model", "custom"]):
+            assert review.parse_args().endpoint == "http://ollama.local:12345/api/chat"
+        with patch("sys.argv", BASE + ["--review-model", "custom", "--endpoint", "https://other/api/chat"]):
+            assert review.parse_args().endpoint == "https://other/api/chat"
+
+
+def test_discovery_filters_text_and_cloud_models_and_uses_configured_endpoint():
+    tags = {"models": [
+        {"name": "large", "size": 20},
+        {"name": "text-only", "size": 1},
+        {"name": "remote:cloud", "size": 1},
+        {"name": "small", "size": 10},
+    ]}
+    replies = iter([tags, {"capabilities": ["vision"]}, {"capabilities": ["completion"]},
+                    {"capabilities": ["completion", "vision"]}])
+    def respond(request, timeout):
+        return BytesIO(json.dumps(next(replies)).encode())
+    with patch.object(review.urllib.request, "urlopen", side_effect=respond) as send:
+        assert review.installed_vision_models("http://custom:8000/api/chat") == ["small", "large"]
+    assert [call.args[0].full_url for call in send.call_args_list] == [
+        "http://custom:8000/api/tags", "http://custom:8000/api/show",
+        "http://custom:8000/api/show", "http://custom:8000/api/show",
+    ]
+    assert json.loads(send.call_args_list[1].args[0].data) == {"model": "large"}

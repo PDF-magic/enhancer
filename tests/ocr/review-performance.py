@@ -81,15 +81,16 @@ class ReviewPerformanceTests(unittest.TestCase):
 
     def test_successful_request_paces_without_changing_inference_options(self):
         for profile, expected in (("background", 10.0), ("balanced", 2.0), ("maximum", 0.0)):
-            for model, context, predict in (("deepseek-ocr:latest", 8192, 8192), ("gemma4:26b", 32768, 16384), ("gemma4:31b", 32768, 16384)):
+            for model in ("deepseek-ocr:latest", "gemma4:26b", "custom:latest"):
                 with self.subTest(profile=profile, model=model), \
                      patch.dict(os.environ, {"PDF_MAGIC_PERFORMANCE": profile}), \
                      patch.object(review.time, "monotonic", side_effect=[0.0, 20.0]), \
                      patch.object(review.time, "sleep") as sleep, \
                      patch.object(review.urllib.request, "urlopen", return_value=BytesIO(b'{"message":{"content":"reviewed"}}')) as send:
                     self.assertEqual(review.ollama_chat("http://localhost/chat", model, "prompt", b"image", ""), "reviewed")
-                    options = json.loads(send.call_args.args[0].data)["options"]
-                    self.assertEqual(options, {"temperature": 0, "num_ctx": context, "num_predict": predict})
+                    payload = json.loads(send.call_args.args[0].data)
+                    for key in ("options", "keep_alive", "think"):
+                        self.assertNotIn(key, payload)
                     if expected:
                         sleep.assert_called_once_with(expected)
                     else:
