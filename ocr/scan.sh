@@ -246,7 +246,10 @@ if [[ ! -f "$ocr_pdf" ]]; then
         # supplies all recognized text and positions. No Tesseract recognition.
         ai_mode=()
         if [[ -n "$ocr_mode" ]]; then ai_mode+=("$ocr_mode"); fi
-        "$extraction_python" -m ocrmypdf \
+        if [[ -n "${PDF_MAGIC_PAUSE_LEASE:-}" ]]; then
+            printf 'PDF_MAGIC_CONTROL ready\n'
+        fi
+        PDF_MAGIC_OCR_PROGRESS=1 "$extraction_python" -m ocrmypdf \
             --plugin "$script_dir/ai-ocr-plugin.py" --ocr-engine none \
             --pdf-renderer fpdf2 --jobs 1 ${ai_mode[@]+"${ai_mode[@]}"} \
             --language eng --output-type pdf --optimize 0 --oversample 300 \

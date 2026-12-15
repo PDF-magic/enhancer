@@ -13,4 +13,5 @@ if ! "$python" -c 'from importlib.metadata import version; assert version("ocrmy
         "$python" -m pip install 'ocrmypdf==17.15.1'
     fi
 fi
-"$python" -c 'from ocrmypdf import OcrElement, OcrClass, BoundingBox'
+# Load the renderer and its native font dependencies before extracting pages.
+"$python" -c 'from ocrmypdf import OcrElement, OcrClass, BoundingBox; from ocrmypdf.fpdf_renderer import Fpdf2MultiPageRenderer'

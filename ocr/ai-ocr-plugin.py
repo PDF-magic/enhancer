@@ -225,6 +225,37 @@ class AiOcrEngine(OcrEngine):
         raise RuntimeError("Enhancer AI OCR requires OCRmyPDF's fpdf2 OCR-tree renderer")
 
 
+class OcrPageProgress:
+    def __init__(self, *, total=None, desc=None, unit=None, **kwargs):
+        self.total = total if desc == "Image processing" and unit == "page" else None
+        self.current = 0
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def update(self, n=1, *, completed=None):
+        previous_page = int(self.current)
+        self.current = self.current + n if completed is None else completed
+        page = int(self.current)
+        # OCRmyPDF advances by half a page before grafting, and completes the
+        # page after its image and recognized text have been grafted.
+        if self.total and previous_page < page <= self.total:
+            try:
+                print(f"PDF_MAGIC_PROGRESS ocr {page}/{self.total}", file=sys.stderr, flush=True)
+            except BrokenPipeError:
+                self.total = None
+
+
+@hookimpl(tryfirst=True)
+def get_progressbar_class():
+    # The native host needs page events even when stderr is a pipe.
+    if os.environ.get("PDF_MAGIC_OCR_PROGRESS") == "1":
+        return OcrPageProgress
+
+
 @hookimpl(tryfirst=True)
 def get_ocr_engine(options):
     # 'none' disables built-in OCR dependencies. This explicit plugin replaces
