@@ -23,14 +23,12 @@ Choose the workflow that fits your document:
 | Ordinary OCR and tagging | `./ocr/scan.sh SOURCE.pdf SEARCHABLE.pdf` |
 | AI OCR and review | `./ocr/scan.sh SOURCE.pdf REVIEWED.pdf --force-ocr --ai-review` |
 | Lossless compression and tagging | `./compression/tagged.sh SEARCHABLE.pdf COMPACT.pdf` |
-| Google Play Books export | `python3 export/google.py BOOK_ID` |
-| Internet Archive export | `python3 export/archive.py ITEM_ID` |
 | Browser command builder | `npm run serve` |
 
 Ordinary OCR uses Tesseract and requires neither Ollama nor PaddleOCR. AI OCR
 requires a reachable Ollama server for review and prepares its own recognition
-environment. Book exports require separate Python and Playwright dependencies
-as described below. For detailed OCR setup and options, see [OCR.md](OCR.md).
+environment. Book export and reference downloads are documented under
+[Additional tools](#additional-tools). For detailed OCR setup and options, see [OCR.md](OCR.md).
 
 ## Web toolbench
 
@@ -70,74 +68,6 @@ saved in your browser.
 
 Run the frontend tests with `npm test`. Run the Python regressions with
 `python3 -m pytest` after installing pytest and the relevant tool dependencies.
-
-## Repository layout
-
-Run CLI commands from the repository root. Source files are grouped by feature:
-
-- `export/` — book capture and PDF assembly.
-- `ocr/` — text recognition, tagging, metadata, reading order, and AI review.
-- `compression/` — lossless image compression and combined tagging.
-- `download/` — public comment downloads.
-- `setup/` — local Python and Ollama setup.
-- `tests/` — regressions grouped by feature and web UI.
-
-## Google Play Books export
-
-`export/google.py` captures the visible pages available through a Google
-Play Books reader session and combines them into a PDF. It uses a persistent
-browser profile so the user can sign in and retain reader access.
-
-Install the Python dependencies and Playwright browser:
-
-```sh
-python3 -m pip install img2pdf playwright
-python3 -m playwright install chromium
-```
-
-Export a volume by its Google Books ID:
-
-```sh
-python3 export/google.py BOOK_ID
-```
-
-By default, captures are written to `BOOK_ID-pages/` and the combined document
-to `BOOK_ID.pdf`. The exporter resumes from existing captures, advances until
-the reader stops, and removes the final reader-completion capture before PDF
-assembly.
-
-## Internet Archive export
-
-`export/archive.py` captures individual scans from Internet Archive's
-BookReader, including books opened in two-page mode. It accepts an item ID or
-the full details URL and uses the same `img2pdf` and Playwright dependencies
-listed above.
-
-```sh
-python3 export/archive.py https://archive.org/details/transformationof00seli/mode/2up
-```
-
-Playwright opens a visible Chromium browser window. The exporter pauses and
-waits for you before capturing anything:
-
-1. In that browser window, sign in and borrow the book if required.
-2. Open the reader and wait until the book's pages are visible.
-3. Return to the Terminal window where you ran the command and press **Enter**
-   to start exporting. Keep the browser open while the export runs.
-
-Your login is saved for future runs. Only pages available to that reader
-session can be captured. The linked book has a restricted PDF download;
-this tool captures the reader rather than downloading that private file.
-Full-book export requires reader access to all scans.
-
-Captures default to `transformationof00seli-archive-pages/` and the PDF to
-`transformationof00seli.pdf`. Use `--output-dir` and `--output-pdf` to change
-these. `--start 1 --end 10` exports an inclusive range of scan positions
-(including covers and front matter, rather than printed page numbers).
-Existing captures at those positions are reused on rerun. Keep each capture
-directory dedicated to one book. All requested scans must succeed before the
-PDF is assembled; if access or loading fails, captures remain for resuming.
-Sign-in state is retained in the local `.internet-archive-browser` profile.
 
 ## OCR, AI recognition, and PDF enhancement
 
@@ -214,7 +144,74 @@ Pass `--source-url URL` to `ocr/scan.sh` to store the original document
 URL in the XMP `pdfmagic:href` property. Existing original URLs are retained
 when processing an enhanced local copy again.
 
-## Commission concept-release comment references
+### Enhancement performance
+
+Set `PDF_MAGIC_PERFORMANCE` to `background` (default), `balanced`, or `maximum` before running `ocr/scan.sh`. Background uses two OCR workers and lower CPU priority, while balanced uses four workers and moderately reduced priority. Both limit Tesseract to one thread per worker and allow time between successful Ollama requests (up to 30 or 5 seconds, respectively). Maximum retains automatic OCR parallelism and does not add delays. These profiles leave model selection, context windows, inference backend, and image resolution unchanged. They do not impose a hard GPU or memory limit or reconfigure the shared Ollama service.
+
+## Additional tools
+
+These utilities complement PDF enhancement by acquiring source documents and
+local reference copies. They can be used independently of the OCR pipeline.
+
+### Book export
+
+Both exporters require Python, `img2pdf`, and Playwright with Chromium:
+
+```sh
+python3 -m pip install img2pdf playwright
+python3 -m playwright install chromium
+```
+
+#### Google Play Books export
+
+`export/google.py` captures the visible pages available through a Google
+Play Books reader session and combines them into a PDF. It uses a persistent
+browser profile so the user can sign in and retain reader access.
+
+Export a volume by its Google Books ID:
+
+```sh
+python3 export/google.py BOOK_ID
+```
+
+By default, captures are written to `BOOK_ID-pages/` and the combined document
+to `BOOK_ID.pdf`. The exporter resumes from existing captures, advances until
+the reader stops, and removes the final reader-completion capture before PDF
+assembly.
+
+#### Internet Archive export
+
+`export/archive.py` captures individual scans from Internet Archive's
+BookReader, including books opened in two-page mode. It accepts an item ID or
+the full details URL and uses the shared dependencies above.
+
+```sh
+python3 export/archive.py https://archive.org/details/transformationof00seli/mode/2up
+```
+
+Playwright opens a visible Chromium browser window. The exporter pauses and
+waits for you before capturing anything:
+
+1. In that browser window, sign in and borrow the book if required.
+2. Open the reader and wait until the book's pages are visible.
+3. Return to the Terminal window where you ran the command and press **Enter**
+   to start exporting. Keep the browser open while the export runs.
+
+Your login is saved for future runs. Only pages available to that reader
+session can be captured. The linked book has a restricted PDF download;
+this tool captures the reader rather than downloading that private file.
+Full-book export requires reader access to all scans.
+
+Captures default to `transformationof00seli-archive-pages/` and the PDF to
+`transformationof00seli.pdf`. Use `--output-dir` and `--output-pdf` to change
+these. `--start 1 --end 10` exports an inclusive range of scan positions
+(including covers and front matter, rather than printed page numbers).
+Existing captures at those positions are reused on rerun. Keep each capture
+directory dedicated to one book. All requested scans must succeed before the
+PDF is assembled; if access or loading fails, captures remain for resuming.
+Sign-in state is retained in the local `.internet-archive-browser` profile.
+
+### Commission concept-release comment references
 
 `download/sec-comments.py` downloads the PDF and raw HTML submissions listed
 for a Commission file number. Public-comment PDFs, raw HTML comments, and meeting
@@ -234,6 +231,13 @@ Use this utility only for concept releases, not proposed rules.
 
 This tool is intended only to refresh local reference copies.
 
-## Enhancement performance
+## Repository layout
 
-Set `PDF_MAGIC_PERFORMANCE` to `background` (default), `balanced`, or `maximum` before running `ocr/scan.sh`. Background uses two OCR workers and lower CPU priority, while balanced uses four workers and moderately reduced priority. Both limit Tesseract to one thread per worker and allow time between successful Ollama requests (up to 30 or 5 seconds, respectively). Maximum retains automatic OCR parallelism and does not add delays. These profiles leave model selection, context windows, inference backend, and image resolution unchanged. They do not impose a hard GPU or memory limit or reconfigure the shared Ollama service.
+Run CLI commands from the repository root. Source files are grouped by feature:
+
+- `export/` — book capture and PDF assembly.
+- `ocr/` — text recognition, tagging, metadata, reading order, and AI review.
+- `compression/` — lossless image compression and combined tagging.
+- `download/` — public comment downloads.
+- `setup/` — local Python and Ollama setup.
+- `tests/` — regressions grouped by feature and web UI.
