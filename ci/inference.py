@@ -21,6 +21,7 @@ def main():
         with fitz.open() as text, fitz.open() as scan:
             page = text.new_page(width=432, height=288)
             page.insert_text((36, 80), "Invoice total 123 dollars", fontsize=24)
+            expected_number = page.search_for("123")[0]
             raster = page.get_pixmap(dpi=300)
             target = scan.new_page(width=432, height=288)
             target.insert_image(target.rect, pixmap=raster)
@@ -40,8 +41,15 @@ def main():
             for token in ("invoice", "123", "dollars"):
                 if token not in text:
                     raise RuntimeError(f"Missing recognized token {token!r}: {text!r}")
-            if not pdf[0].search_for("123"):
+            boxes = pdf[0].search_for("123")
+            if not boxes:
                 raise RuntimeError("Recognized number has no searchable position")
+            # Region-to-word subdivision is approximate, but the invisible text
+            # should still be near its printed location, not merely on the page.
+            if not any(abs(box.x0 - expected_number.x0) < 60
+                       and abs(box.y0 - expected_number.y0) < 40 for box in boxes):
+                raise RuntimeError(f"Recognized number is misplaced: {boxes!r}; "
+                                   f"expected near {expected_number!r}")
         print(f"Real recognition passed with {args.model}")
 
 
