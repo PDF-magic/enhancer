@@ -1,12 +1,41 @@
-# PDF Magic Exporter
+# PDF Magic Enhancer
 
-Tools for rendering accessible books as PDFs and creating searchable,
-structured derivatives of scanned PDFs.
+Create searchable, structured, and losslessly optimized PDF derivatives from
+scanned documents, or export books from supported online readers. Enhancer
+combines conventional OCR, local AI-assisted recognition and review, PDF
+structure tagging, descriptive metadata, and compression without overwriting
+the source document.
+
+## Quick start
+
+On macOS, install the PDF processing tools and initialize the isolated Python
+environment from the repository root:
+
+```sh
+brew install ocrmypdf qpdf
+./setup/python.sh
+```
+
+Choose the workflow that fits your document:
+
+| Workflow | Command |
+| --- | --- |
+| Ordinary OCR and tagging | `./ocr/scan.sh SOURCE.pdf SEARCHABLE.pdf` |
+| AI OCR and review | `./ocr/scan.sh SOURCE.pdf REVIEWED.pdf --force-ocr --ai-review` |
+| Lossless compression and tagging | `./compression/tagged.sh SEARCHABLE.pdf COMPACT.pdf` |
+| Google Play Books export | `python3 export/google.py BOOK_ID` |
+| Internet Archive export | `python3 export/archive.py ITEM_ID` |
+| Browser command builder | `npm run serve` |
+
+Ordinary OCR uses Tesseract and requires neither Ollama nor PaddleOCR. AI OCR
+requires a reachable Ollama server for review and prepares its own recognition
+environment. Book exports require separate Python and Playwright dependencies
+as described below. For detailed OCR setup and options, see [OCR.md](OCR.md).
 
 ## Web toolbench
 
 The dependency-free [web interface](web/index.html) keeps Google Books and Internet Archive export,
-OCR, local AI review, and compression in separate reusable modules. Each panel
+ordinary OCR, AI OCR and review, and compression in separate reusable modules. Each panel
 validates its own inputs and builds the corresponding local CLI command.
 
 **Choose input files by clicking the drop zone or dragging them into it.**
@@ -17,7 +46,7 @@ No manual file path is needed for inputs. You can delete this ignored staging
 directory when the imports are no longer needed.
 
 The upload endpoint is bound to `127.0.0.1` and rejects cross-origin requests.
-The selected documents stay on your Mac. A static deployment (for example,
+The selected documents are staged on the computer running the local server. A static deployment (for example,
 Netlify) can display the toolbench but cannot provide this local upload
 endpoint. The interface still builds commands for Terminal; it does not
 execute PDF processing or Google Books captures itself.
@@ -37,8 +66,7 @@ new server to localhost; leave its Terminal window open to keep the server runni
 
 The interface follows the system appearance by default. Use the **Dark mode /
 Light mode** button in the top-right corner to override it; the preference is
-saved in your browser. The interface still only **builds commands**. It does not
-run book exports or PDF enhancement jobs itself.
+saved in your browser.
 
 Run the frontend tests with `npm test`. Run the Python regressions with
 `python3 -m pytest` after installing pytest and the relevant tool dependencies.
@@ -111,12 +139,58 @@ directory dedicated to one book. All requested scans must succeed before the
 PDF is assembled; if access or loading fails, captures remain for resuming.
 Sign-in state is retained in the local `.internet-archive-browser` profile.
 
-## OCR, compression, and structure tagging
+## OCR, AI recognition, and PDF enhancement
 
-The lossless PDF workflow can create searchable OCR, identify heading levels,
-apply PDF structure tags, recompress compatible image streams without changing
-decoded pixels, and optionally incorporate a local Ollama review. See the
-[OCR workflow](OCR.md) for requirements and commands.
+### Ordinary OCR
+
+Use `./ocr/scan.sh SOURCE.pdf SEARCHABLE.pdf` for conventional English-language
+Tesseract recognition, paragraph grouping, heading detection, structure tags,
+and nested PDF bookmarks. Use `--skip-text` for mixed documents to preserve
+pages with existing text, or `--force-ocr` to rasterize pages and rebuild their
+text layer in the derivative. The scan writes a searchable PDF, a plain-text
+sidecar (`.txt`), and a tagging report (`.tagging.json`).
+
+### AI OCR and adaptive review
+
+```sh
+./setup/ollama.sh
+./ocr/scan.sh SOURCE.pdf REVIEWED.pdf --force-ocr --ai-review
+```
+
+AI OCR uses PaddleOCR-VL 1.8 for primary recognition and layout extraction by
+default. OCRmyPDF handles rasterization and text-layer assembly through the
+custom recognition plugin rather than falling back to Tesseract. The separate
+Ollama review pass checks the recognized blocks against page images. Set
+`--extract-model MODEL` to select a compatible Ollama vision extractor, or
+`--review-model MODEL` to select a reviewer explicitly.
+
+Automatic review uses compatible installed vision models and can escalate
+challenging pages to an advanced reviewer. A single compatible model is
+sufficient; `--no-adaptive-review` disables escalation. The recommended
+`gemma4:26b` model is downloaded automatically only when the configured
+server reports an entirely empty model catalog. Existing models are not
+replaced. Use `OLLAMA_HOST` or `--endpoint URL` to select the inference server.
+The AI workflow also writes a `.review.jsonl` report documenting review
+results, model choices, and routing reasons. Recognition and review remain
+heuristic; verify important text, dates, and numbers against the original scan.
+
+### Lossless compression and structure tagging
+
+```sh
+./compression/tagged.sh SEARCHABLE.pdf COMPACT.pdf
+```
+
+This workflow recompresses compatible image streams without changing decoded
+pixels, creates object streams, and applies structure tags. It verifies the
+before-and-after decoded image hashes and writes a `.compression.json` report
+and a `.tagging.json` report. It does not resample images or convert them to
+JPEG, so size reductions may be modest for already optimized documents.
+An optional third argument accepts a saved AI review JSONL file.
+
+See the [OCR workflow](OCR.md) for detailed setup, adaptive review, retagging,
+and evidence-preservation behavior.
+
+### Metadata and provenance
 
 Enhanced PDFs record **Author** (`/Author`, `dc:creator`) from recognizable
 signatures or large letterhead names, then existing author metadata, then the
@@ -140,13 +214,13 @@ Pass `--source-url URL` to `ocr/scan.sh` to store the original document
 URL in the XMP `pdfmagic:href` property. Existing original URLs are retained
 when processing an enhanced local copy again.
 
-## SEC concept-release comment references
+## Commission concept-release comment references
 
 `download/sec-comments.py` downloads the PDF and raw HTML submissions listed
-for an SEC file number. Public-comment PDFs, raw HTML comments, and meeting
+for a Commission file number. Public-comment PDFs, raw HTML comments, and meeting
 memoranda are stored in separate directories.
 
-Set an identifying SEC User-Agent locally and provide the file number:
+Set an identifying User-Agent locally and provide the file number:
 
 ```sh
 export SEC_USER_AGENT='Your Name your@email.com'
@@ -156,10 +230,10 @@ python3 download/sec-comments.py S7-27-15
 If `SEC_USER_AGENT` is unset, the tool prompts for it in an interactive shell.
 Use `--dry-run` to inspect the files and classifications without downloading.
 
-DO NOT USE FOR PRORESED RULE, CP ONLY
+Use this utility only for concept releases, not proposed rules.
 
 This tool is intended only to refresh local reference copies.
 
-### Enhancement performance
+## Enhancement performance
 
 Set `PDF_MAGIC_PERFORMANCE` to `background` (default), `balanced`, or `maximum` before running `ocr/scan.sh`. Background uses two OCR workers and lower CPU priority, while balanced uses four workers and moderately reduced priority. Both limit Tesseract to one thread per worker and allow time between successful Ollama requests (up to 30 or 5 seconds, respectively). Maximum retains automatic OCR parallelism and does not add delays. These profiles leave model selection, context windows, inference backend, and image resolution unchanged. They do not impose a hard GPU or memory limit or reconfigure the shared Ollama service.
