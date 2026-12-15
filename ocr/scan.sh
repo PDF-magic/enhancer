@@ -4,7 +4,7 @@ set -euo pipefail
 
 usage() {
     cat <<'EOF'
-Usage: ./ocr/scan.sh INPUT.pdf [OUTPUT.pdf] [--skip-text|--force-ocr] [--ai-review] [--extract-model MODEL] [--review-model MODEL] [--adaptive-review|--no-adaptive-review] [--advanced-review-model MODEL] [--review-similarity FRACTION] [metadata options]
+Usage: ./ocr/scan.sh INPUT.pdf [OUTPUT.pdf] [--skip-text|--force-ocr] [--ai-review] [--extract-model MODEL] [--review-model MODEL] [--adaptive-review|--no-adaptive-review] [--advanced-review-model MODEL] [--review-similarity FRACTION] [--endpoint URL] [metadata options]
 
 Create a searchable, tagged PDF from an English-language scanned PDF. If
 OUTPUT.pdf is omitted, the output is written beside the input as
@@ -13,9 +13,9 @@ written beside the output for searching and review. OCR lines are grouped into
 logical paragraphs, and likely section headings are tagged as H1 or H2.
 Use --skip-text for mixed documents to preserve pages that already have text.
 Use --force-ocr to replace the text layer on every page, including existing OCR.
-Use --ai-review to apply local PaddleOCR-VL extraction and Ollama review afterward.
-Use --extract-model and --review-model to choose other models.
-AI review routes difficult pages to an advanced reviewer by default.
+Use --ai-review to extract and review with installed Ollama vision models.
+Use --extract-model and --review-model to override automatic selection.
+AI review routes difficult pages to a second installed reviewer when available.
 Use --no-adaptive-review to use a single reviewer.
 Set PDF_MAGIC_PERFORMANCE=background, balanced, or maximum (default: background).
 Use --source-url URL to preserve the original document link in PDF metadata.
@@ -53,7 +53,8 @@ if (( priority > 0 )); then
 fi
 metadata_options=()
 review_options=()
-extract_model="PaddlePaddle/PaddleOCR-VL-1.8"
+ollama_endpoint_options=()
+extract_model=""
 ocr_mode=""
 ai_review=false
 while [[ $# -gt 0 ]]; do
@@ -69,13 +70,14 @@ while [[ $# -gt 0 ]]; do
         --ai-review) ai_review=true ;;
         --adaptive-review) review_options+=("$1"); ai_review=true ;;
         --no-adaptive-review) review_options+=("$1") ;;
-        --extract-model|--review-model|--advanced-review-model|--review-similarity)
+        --extract-model|--review-model|--advanced-review-model|--review-similarity|--endpoint)
             if [[ $# -lt 2 || -z "$2" || "$2" == --* ]]; then
-                printf "Provide a model after %s.\n" "$1" >&2
+                printf "Provide a value after %s.\n" "$1" >&2
                 exit 2
             fi
             review_options+=("$1" "$2")
             if [[ "$1" == --extract-model ]]; then extract_model=$2; fi
+            if [[ "$1" == --endpoint ]]; then ollama_endpoint_options=("$1" "$2"); fi
             if [[ "$1" == --advanced-review-model ]]; then ai_review=true; fi
             shift
             ;;
@@ -176,6 +178,10 @@ else
 fi
 
 review_python=("${tagger_python[@]}")
+if "$ai_review"; then
+    # Fail before OCR or optional extractor setup if the configured server is unavailable.
+    "${review_python[@]}" "$script_dir/review.py" --check-ollama ${ollama_endpoint_options[@]+"${ollama_endpoint_options[@]}"}
+fi
 if "$ai_review" && [[ "$extract_model" == "PaddlePaddle/PaddleOCR-VL-1.8" ]]; then
     printf 'PDF_MAGIC_PROGRESS paddleocr\n'
     /bin/bash "$repo_dir/setup/paddleocr.sh"

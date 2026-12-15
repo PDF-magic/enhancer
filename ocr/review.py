@@ -15,6 +15,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+from urllib.parse import urlsplit
 from collections import defaultdict
 from difflib import SequenceMatcher
 from functools import cache
@@ -27,9 +28,6 @@ from ocr.punctuation import tilde_candidates
 
 DEFAULT_REVIEW_MODEL = "gemma4:26b"
 PADDLEOCR_MODEL = "PaddlePaddle/PaddleOCR-VL-1.8"
-DEFAULT_EXTRACT_MODEL = PADDLEOCR_MODEL
-STANDARD_REVIEW_MODEL = DEFAULT_REVIEW_MODEL
-ADVANCED_REVIEW_MODEL = "gemma4:31b"
 OLLAMA_RETRY_DELAYS = (2, 5, 15, 30)
 
 
@@ -41,6 +39,97 @@ class OllamaInternalServerError(OllamaRequestError):
     """An HTTP 500 response that may be specific to a review batch."""
 
 
+def ollama_endpoint() -> str:
+    """Use the same configured server as the Ollama CLI."""
+    host = os.environ.get("OLLAMA_HOST", "").strip() or "127.0.0.1:11434"
+    if "://" not in host:
+        host = "http://" + host
+        parsed = urlsplit(host)
+        if parsed.port is None:
+            host = f"{parsed.scheme}://{parsed.netloc}:11434{parsed.path}"
+    return host.rstrip("/") + "/api/chat"
+
+
+def ollama_connection_help(endpoint: str) -> str:
+    host = urlsplit(endpoint).hostname
+    if host in ("localhost", "127.0.0.1", "::1", "0.0.0.0", "::"):
+        return ("If Ollama is not installed, download it from https://ollama.com/download. "
+                "If it is installed, open Ollama or run 'ollama serve', then retry.")
+    return ("Check that the configured Ollama server is running and reachable. "
+            "If it needs installation, see https://ollama.com/download; "
+            "you do not need a separate local Ollama installation.")
+
+
+def model_api(endpoint: str, operation: str, body: dict | None = None, *, timeout: int = 15) -> dict:
+    base = endpoint.removesuffix("/api/chat")
+    request = urllib.request.Request(
+        f"{base}/api/{operation}",
+        data=json.dumps(body).encode() if body is not None else None,
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            result = json.load(response)
+        if not isinstance(result, dict) or result.get("error"):
+            raise ValueError(str(result))
+        return result
+    except urllib.error.HTTPError as error:
+        error.close()
+        raise OllamaRequestError(f"Ollama /api/{operation} returned HTTP {error.code} at {base}. "
+                                 f"{ollama_connection_help(endpoint)}") from error
+    except (OSError, ValueError, http.client.HTTPException) as error:
+        raise OllamaRequestError(f"Ollama /api/{operation} failed at {base}: {error}. "
+                                 f"{ollama_connection_help(endpoint)}") from error
+
+
+def model_catalog(endpoint: str) -> list[dict]:
+    """Require a real catalog; missing or malformed data never means empty."""
+    entries = model_api(endpoint, "tags").get("models")
+    if not isinstance(entries, list) or any(
+        not isinstance(entry, dict) or not (entry.get("name") or entry.get("model"))
+        for entry in entries
+    ):
+        raise OllamaRequestError("Ollama returned an invalid model catalog; no default was downloaded.")
+    return entries
+
+
+def bootstrap_empty_catalog(endpoint: str, entries: list[dict]) -> list[dict]:
+    """Install one recommended model only on an explicitly empty server."""
+    if entries:
+        return entries
+    # Recheck before mutating the service in case another client added a model.
+    entries = model_catalog(endpoint)
+    if entries:
+        return entries
+    print(f"No Ollama models installed. Downloading recommended default {DEFAULT_REVIEW_MODEL} "
+          "(this may require substantial disk space).", flush=True)
+    result = model_api(endpoint, "pull", {"model": DEFAULT_REVIEW_MODEL, "stream": False}, timeout=3600)
+    if result.get("status") != "success":
+        raise OllamaRequestError(f"Default model download did not complete: {result}. "
+                                 f"Retry or install a compatible model of your choice.")
+    entries = model_catalog(endpoint)
+    if not any((entry.get("name") or entry.get("model")) == DEFAULT_REVIEW_MODEL for entry in entries):
+        raise OllamaRequestError(f"Ollama did not report {DEFAULT_REVIEW_MODEL} after downloading it.")
+    return entries
+
+
+def installed_vision_models(endpoint: str, entries: list[dict] | None = None) -> list[str]:
+    """Discover local vision-capable models, without downloading or loading them."""
+    if entries is None:
+        entries = model_catalog(endpoint)
+    candidates = []
+    for entry in entries:
+        name = entry.get("name") or entry.get("model")
+        if not name or entry.get("remote_host") or name.endswith("-cloud") or name.endswith(":cloud"):
+            continue
+        details = model_api(endpoint, "show", {"model": name})
+        if details.get("remote_host") or "vision" not in details.get("capabilities", []):
+            continue
+        candidates.append((entry.get("size") or 0, name))
+    # Disk size is a deterministic, rough resource proxy, not a quality rating.
+    return [name for _, name in sorted(candidates)]
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("pdf", type=Path, help="OCR PDF whose scan is authoritative")
@@ -48,35 +137,59 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("output", type=Path, help="append-safe review JSONL")
     parser.add_argument("--review-model", help="Standard or single reviewer model")
     routing = parser.add_mutually_exclusive_group()
-    routing.add_argument("--adaptive-review", dest="adaptive_review", action="store_true", help="Route difficult pages to a second reviewer (default)")
+    routing.add_argument("--adaptive-review", dest="adaptive_review", action="store_true", help="Route difficult pages to a second installed reviewer when available")
     routing.add_argument("--no-adaptive-review", dest="adaptive_review", action="store_false", help="Use a single reviewer for every page")
-    parser.set_defaults(adaptive_review=True)
+    parser.set_defaults(adaptive_review=None)
     parser.add_argument("--advanced-review-model", help="Advanced reviewer (enables adaptive routing)")
     parser.add_argument("--review-similarity", type=float, default=0.97, help="Minimum OCR agreement for standard review")
-    parser.add_argument("--extract-model", default=DEFAULT_EXTRACT_MODEL)
+    parser.add_argument("--extract-model", help="Extractor model (defaults to the selected reviewer; PaddleOCR is opt-in)")
     parser.add_argument("--skip-extractor", action="store_true")
     parser.add_argument("--pages", help="page selection such as 1-10,14,20")
     parser.add_argument("--resume", action="store_true")
-    parser.add_argument("--endpoint", default="http://127.0.0.1:11434/api/chat")
+    parser.add_argument("--endpoint", help="Ollama chat URL (defaults to OLLAMA_HOST)")
     parser.add_argument("--dpi", type=int, default=180)
     args = parser.parse_args()
     if not 0 < args.review_similarity <= 1:
         parser.error('--review-similarity must be greater than 0 and at most 1')
-    if not args.adaptive_review and args.advanced_review_model:
-        parser.error("--advanced-review-model requires adaptive review")
-    if args.adaptive_review:
-        explicit_advanced = args.advanced_review_model is not None
-        args.advanced_review_model = args.advanced_review_model or ADVANCED_REVIEW_MODEL
-        args.review_model = args.review_model or STANDARD_REVIEW_MODEL
-        if args.review_model == args.advanced_review_model:
-            if explicit_advanced:
-                parser.error('Adaptive reviewers must have different model names')
-            # Choosing the default advanced model as the standard reviewer is
-            # a valid single-model selection, including in the Viewer picker.
-            args.adaptive_review = False
-            args.advanced_review_model = None
-    else:
-        args.review_model = args.review_model or DEFAULT_REVIEW_MODEL
+    try:
+        args.endpoint = args.endpoint or ollama_endpoint()
+        endpoint_parts = urlsplit(args.endpoint)
+        if endpoint_parts.scheme not in ("http", "https") or not endpoint_parts.hostname:
+            raise ValueError("Expected an HTTP(S) Ollama endpoint")
+        if args.adaptive_review is False and args.advanced_review_model:
+            parser.error("--advanced-review-model requires adaptive review")
+        if args.review_model and args.review_model == args.advanced_review_model:
+            parser.error("Adaptive reviewers must have different model names")
+
+        # Explicit selections work even with older servers lacking capability metadata.
+        # An explicitly selected standard model is single-reviewer unless adaptive
+        # mode or a second model is explicitly requested.
+        discover = not args.review_model or (
+            args.adaptive_review is True and not args.advanced_review_model
+        )
+        entries = model_catalog(args.endpoint)
+        if discover and not args.review_model and not args.advanced_review_model and (
+            args.skip_extractor or not args.extract_model or args.extract_model == PADDLEOCR_MODEL
+        ):
+            entries = bootstrap_empty_catalog(args.endpoint, entries)
+        models = installed_vision_models(args.endpoint, entries) if discover else []
+        if not args.review_model:
+            available = [name for name in models if name != args.advanced_review_model]
+            if not available:
+                parser.error("No suitable installed vision reviewer found; existing models are left untouched. "
+                             "Install a compatible model or specify --review-model "
+                             "(and optionally --no-adaptive-review).")
+            args.review_model = available[0]
+            if args.adaptive_review is not False and not args.advanced_review_model:
+                args.advanced_review_model = available[-1] if len(available) > 1 else None
+        elif args.adaptive_review is True and not args.advanced_review_model:
+            alternatives = [name for name in models if name != args.review_model]
+            args.advanced_review_model = alternatives[-1] if alternatives else None
+
+        args.adaptive_review = bool(args.advanced_review_model)
+        args.extract_model = args.extract_model or args.review_model
+    except (OllamaRequestError, ValueError) as error:
+        parser.error(str(error))
     return args
 
 
@@ -139,7 +252,6 @@ def ollama_chat(
 ) -> str:
     payload = {
         "model": model,
-        "think": False,
         "messages": [
             {
                 "role": "user",
@@ -148,12 +260,6 @@ def ollama_chat(
             }
         ],
         "stream": False,
-        "keep_alive": "30m",
-        "options": {
-            "temperature": 0,
-            "num_ctx": 8192 if model.startswith("deepseek-ocr") else 32768,
-            "num_predict": 8192 if model.startswith("deepseek-ocr") else 16384,
-        },
     }
     if schema:
         # Structured review requests use the original bundled evidence rules.
@@ -561,7 +667,33 @@ def completed_pages(path: Path) -> set[int]:
     return pages
 
 
+def ollama_setup_command(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(description="Check the configured Ollama server.")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--check-ollama", action="store_true")
+    mode.add_argument("--setup-ollama", action="store_true")
+    parser.add_argument("--endpoint", help="Ollama chat URL (defaults to OLLAMA_HOST)")
+    args = parser.parse_args(argv)
+    try:
+        endpoint = args.endpoint or ollama_endpoint()
+        entries = model_catalog(endpoint)
+        if args.setup_ollama:
+            entries = bootstrap_empty_catalog(endpoint, entries)
+            print("Installed Ollama models:")
+            for entry in entries:
+                print(entry.get("name") or entry.get("model"))
+            if not installed_vision_models(endpoint, entries):
+                print("No installed model reports vision support. Choose or install a compatible model; "
+                      "existing models were not changed.", file=sys.stderr)
+                return 1
+    except (OllamaRequestError, ValueError) as error:
+        parser.exit(1, f"{error}\n")
+    return 0
+
+
 def main() -> int:
+    if len(sys.argv) > 1 and sys.argv[1] in ("--check-ollama", "--setup-ollama"):
+        return ollama_setup_command(sys.argv[1:])
     args = parse_args()
     if not args.pdf.is_file() or not args.tagging_report.is_file():
         raise SystemExit("PDF or tagging report not found")

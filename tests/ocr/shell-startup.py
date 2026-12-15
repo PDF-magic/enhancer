@@ -50,6 +50,9 @@ class OcrShellStartupTests(unittest.TestCase):
             (script.parent / "review.py").write_text(
                 "from pathlib import Path\n"
                 "import sys\n"
+                "if sys.argv[1] == '--check-ollama':\n"
+                "    assert sys.argv[2:] == []\n"
+                "    sys.exit(0)\n"
                 "assert sys.argv[4:] == ['--resume', '--extract-model', 'custom-ocr:latest', '--review-model', 'custom-review:latest']\n"
                 "checkpoint = Path(sys.argv[3])\n"
                 "if not checkpoint.exists():\n"
