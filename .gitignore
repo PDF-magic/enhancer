@@ -11,3 +11,5 @@ __pycache__/
 .venv-paddleocr/
 venv/
 env/
+
+.venv-ai-ocr/

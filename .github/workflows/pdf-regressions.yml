@@ -21,8 +21,8 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install regression dependencies
-        run: python -m pip install pikepdf pdfminer.six pytest
+        run: python -m pip install pikepdf pdfminer.six pytest pypdfium2 ocrmypdf==17.15.1
       - name: Run OCR shell startup regression
-        run: bash -n ocr/scan.sh && bash -n compression/tagged.sh && bash -n setup/python.sh && bash -n setup/ollama.sh && python -m pytest -v tests/ocr/shell-startup.py
+        run: bash -n ocr/scan.sh && bash -n compression/tagged.sh && bash -n setup/python.sh && bash -n setup/ollama.sh && bash -n setup/ai-ocr.sh && python -m pytest -v tests/ocr/shell-startup.py
       - name: Run metadata and tagged PDF tests
-        run: python -m pytest -v tests/ocr/metadata.py tests/ocr/existing-text.py tests/ocr/dates.py tests/ocr/punctuation.py tests/ocr/order.py tests/ocr/review-performance.py tests/ocr/review-routing.py
+        run: python -m pytest -v tests/ocr/metadata.py tests/ocr/existing-text.py tests/ocr/dates.py tests/ocr/punctuation.py tests/ocr/order.py tests/ocr/review-performance.py tests/ocr/review-routing.py tests/ocr/ai-ocr-plugin.py

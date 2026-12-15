@@ -142,7 +142,8 @@ def parse_args() -> argparse.Namespace:
     parser.set_defaults(adaptive_review=None)
     parser.add_argument("--advanced-review-model", help="Advanced reviewer (enables adaptive routing)")
     parser.add_argument("--review-similarity", type=float, default=0.97, help="Minimum OCR agreement for standard review")
-    parser.add_argument("--extract-model", help="Extractor model (defaults to the selected reviewer; PaddleOCR is opt-in)")
+    parser.add_argument("--extract-model", default=PADDLEOCR_MODEL, help="Extractor model (defaults to PaddleOCR-VL)")
+    parser.add_argument("--primary-extraction", action="store_true", help="Review the existing AI-extracted text layer without re-running extraction")
     parser.add_argument("--skip-extractor", action="store_true")
     parser.add_argument("--pages", help="page selection such as 1-10,14,20")
     parser.add_argument("--resume", action="store_true")
@@ -187,7 +188,7 @@ def parse_args() -> argparse.Namespace:
             args.advanced_review_model = alternatives[-1] if alternatives else None
 
         args.adaptive_review = bool(args.advanced_review_model)
-        args.extract_model = args.extract_model or args.review_model
+        args.extract_model = args.extract_model or PADDLEOCR_MODEL
     except (OllamaRequestError, ValueError) as error:
         parser.error(str(error))
     return args
@@ -249,6 +250,7 @@ def ollama_chat(
     schema: dict[str, object] | str,
     *,
     can_split: bool = False,
+    include_review_prompt: bool = True,
 ) -> str:
     payload = {
         "model": model,
@@ -262,12 +264,12 @@ def ollama_chat(
         "stream": False,
     }
     if schema:
-        # Structured review requests use the original bundled evidence rules.
-        # Plain-text extraction requests do not receive reviewer instructions.
-        payload["messages"].insert(0, {
-            "role": "system",
-            "content": Path(__file__).with_name("review-prompt.txt").read_text(encoding="utf-8"),
-        })
+        # The primary layout extractor has its own structured OCR prompt.
+        if include_review_prompt:
+            payload["messages"].insert(0, {
+                "role": "system",
+                "content": Path(__file__).with_name("review-prompt.txt").read_text(encoding="utf-8"),
+            })
         payload["format"] = schema
     request = urllib.request.Request(
         endpoint,
@@ -334,7 +336,8 @@ def paddleocr_pipeline():
         from paddleocr import PaddleOCRVL
     except ImportError:
         raise SystemExit("Run ./setup/paddleocr.sh and use .venv-paddleocr/bin/python for PaddleOCR-VL.") from None
-    return PaddleOCRVL(pipeline_version="v1.8", device="cpu")
+    return PaddleOCRVL(pipeline_version="v1.8", device="cpu",
+                       use_doc_orientation_classify=False, use_doc_unwarping=False)
 
 
 def extract_visual_text(args: argparse.Namespace, image: bytes, image_path: Path) -> str:
@@ -631,6 +634,8 @@ def route_review(args: argparse.Namespace, image: bytes, page: int,
     if not advanced:
         return review_page(args, image, page, blocks, visual_text)
     reasons = difficulty_reasons(blocks, visual_text, args.review_similarity)
+    if getattr(args, "primary_extraction", False):
+        reasons = [reason for reason in reasons if reason not in ("missing-transcript", "ocr-disagreement", "protected-token-disagreement")]
     attempted = []
     if not reasons:
         attempted.append(args.review_model)
@@ -721,7 +726,9 @@ def main() -> int:
                 wait_if_paused()
                 image = render_page(args.pdf, page, image_path, args.dpi)
                 try:
-                    visual_text = extract_visual_text(args, image, image_path)
+                    # A primary AI text layer is already the extractor transcript.
+                    # Do not run the extractor again or treat this as independent agreement.
+                    visual_text = "" if args.primary_extraction else extract_visual_text(args, image, image_path)
                     record = route_review(args, image, page, by_page[page], visual_text)
                 except OllamaRequestError as error:
                     raise SystemExit(f"Page {page}: {error}. Completed page reviews were saved.") from None
