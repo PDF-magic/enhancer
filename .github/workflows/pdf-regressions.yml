@@ -2,27 +2,69 @@ name: PDF metadata and preserved-text regressions
 
 on:
   push:
-    branches: [snails]
+    branches: [main]
   pull_request:
-    paths:
-      - "ocr/**"
-      - "compression/**"
-      - "setup/**"
-      - "tests/ocr/**"
-      - "pytest.ini"
-      - ".github/workflows/pdf-regressions.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   metadata-and-headings:
-    runs-on: ubuntu-latest
+    name: Python regressions (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    env:
+      PDF_MAGIC_EXPECT_NO_AI: "1"
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install regression dependencies
-        run: python -m pip install pikepdf pdfminer.six pytest pypdfium2 ocrmypdf==17.15.1
-      - name: Run OCR shell startup regression
-        run: bash -n ocr/scan.sh && bash -n compression/tagged.sh && bash -n setup/python.sh && bash -n setup/ollama.sh && bash -n setup/ai-ocr.sh && python -m pytest -v tests/ocr/shell-startup.py
-      - name: Run metadata and tagged PDF tests
-        run: python -m pytest -v tests/ocr/metadata.py tests/ocr/existing-text.py tests/ocr/dates.py tests/ocr/punctuation.py tests/ocr/order.py tests/ocr/review-performance.py tests/ocr/review-routing.py tests/ocr/ai-ocr-plugin.py
+          cache: pip
+          cache-dependency-path: ci/requirements.txt
+      - name: Install native OCR dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y tesseract-ocr tesseract-ocr-eng ghostscript qpdf
+      - name: Install native OCR dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          test "$(uname -m)" = arm64
+          brew install tesseract ghostscript qpdf
+      - name: Install Python regression dependencies
+        run: |
+          python -m pip install -r ci/requirements.txt
+          python -m pip check
+          python -m ocrmypdf --version
+          tesseract --version
+          qpdf --version
+      - name: Install Chromium (Linux)
+        if: runner.os == 'Linux'
+        run: python -m playwright install --with-deps chromium
+      - name: Install Chromium (macOS)
+        if: runner.os == 'macOS'
+        run: python -m playwright install chromium
+      - name: Discover all Python regressions in existing environment
+        run: python ci/run-tests.py
+      - name: Exercise clean and already-installed setup scripts
+        run: |
+          test ! -e .venv
+          bash setup/python.sh
+          bash setup/python.sh
+          bash setup/ai-ocr.sh "$(command -v python)"
+          .venv/bin/python -m pip check
+          .venv/bin/python -c 'import pikepdf, PIL'
+      - name: Ordinary OCR with the newly provisioned project environment
+        run: python ci/run-tests.py -k test_ordinary_ocr

@@ -1,0 +1,52 @@
+name: Source quality and dependency security
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: ci/requirements.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install validation tools
+        run: |
+          python -m pip install -r ci/requirements.txt ruff pip-audit bandit
+          sudo apt-get update
+          sudo apt-get install -y shellcheck
+      - name: Python correctness lint
+        run: python -m ruff check --select E9,F63,F7,F82 .
+      - name: JavaScript correctness lint
+        run: npx --yes eslint@9 --config ci/eslint.config.mjs web tests/web
+      - name: Shell syntax and error-level lint
+        run: |
+          find ocr compression setup -name '*.sh' -print0 | xargs -0 -n1 bash -n
+          bash -n 'Launch PDF Magic.command'
+          find ocr compression setup -name '*.sh' -print0 | xargs -0 shellcheck --severity=error
+          shellcheck --severity=error 'Launch PDF Magic.command'
+      - name: Audit Python dependencies
+        run: |
+          python -m pip check
+          python -m pip_audit -r ci/requirements.txt
+      - name: High-confidence high-severity Python security findings
+        run: python -m bandit -r ocr compression setup export download serve.py -lll -iii
