@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 import json
+import time
 from pathlib import Path
 from unittest.mock import patch
 
@@ -71,17 +72,31 @@ def test_ai_plugin_grafts_searchable_text_and_tagger_reads_it(tmp_path):
         "def get_ocr_engine(options):\n"
         "    return module.get_ocr_engine(options)\n"
     )
+    lease, log = tmp_path / "pause", tmp_path / "ocr.log"
     env = {**os.environ, "PDF_MAGIC_AI_EXTRACT_MODEL": plugin.review.PADDLEOCR_MODEL,
-           "PDF_MAGIC_OCR_PROGRESS": "1"}
-    result = subprocess.run([sys.executable, "-m", "ocrmypdf", "--plugin", str(fixture),
-                             "--ocr-engine", "none", "--pdf-renderer", "fpdf2",
-                             "--rasterizer", "pypdfium", "--jobs", "1",
-                             "--output-type", "pdf", "--optimize", "0",
-                             str(source), str(output)], env=env,
-                            capture_output=True, text=True)
-    assert result.returncode == 0, result.stderr
-    markers = [line for line in result.stderr.splitlines() if line.startswith("PDF_MAGIC_PROGRESS")]
-    assert markers == ["PDF_MAGIC_PROGRESS ocr 1/1"]
+           "PDF_MAGIC_OCR_PROGRESS": "1", "PDF_MAGIC_PAUSE_LEASE": str(lease)}
+    command = [sys.executable, "-m", "ocrmypdf", "--plugin", str(fixture),
+               "--ocr-engine", "none", "--pdf-renderer", "fpdf2", "--rasterizer", "pypdfium", "--jobs", "1",
+               "--output-type", "pdf", "--optimize", "0", str(source), str(output)]
+    lease.touch()
+    with log.open("w") as transcript, subprocess.Popen(
+        command, env=env, stdout=transcript, stderr=subprocess.STDOUT,
+    ) as process:
+        try:
+            deadline = time.monotonic() + 15
+            while "PDF_MAGIC_CONTROL paused" not in log.read_text():
+                assert process.poll() is None, log.read_text()
+                assert time.monotonic() < deadline, log.read_text()
+                lease.touch()
+                time.sleep(0.05)
+            assert "PDF_MAGIC_PROGRESS ocr 1/1" not in log.read_text()
+            lease.unlink()
+            assert process.wait(timeout=15) == 0, log.read_text()
+        finally:
+            if process.poll() is None:
+                process.kill()
+    markers = [line for line in log.read_text().splitlines() if line.startswith("PDF_MAGIC_")]
+    assert markers == ["PDF_MAGIC_CONTROL paused", "PDF_MAGIC_CONTROL resumed", "PDF_MAGIC_PROGRESS ocr 1/1"]
     assert "Primary AI text" in " ".join(extract_text(output).split())
     subprocess.run([sys.executable, str(PLUGIN.with_name("tag.py")),
                     str(output), str(tagged), "--report", str(report)], check=True)
