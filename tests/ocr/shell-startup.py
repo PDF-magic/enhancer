@@ -47,13 +47,28 @@ class OcrShellStartupTests(unittest.TestCase):
                 "report = pathlib.Path(sys.argv[sys.argv.index('--report') + 1])\n"
                 "report.write_text('{\"blocks\":[{\"type\":\"body\",\"text\":\"content\"}]}')\n"
             )
+            setup = directory / "setup"
+            setup.mkdir()
+            (setup / "ai-ocr.sh").write_text(
+                '#!/bin/bash\n'
+                'mkdir -p "$(dirname "$1")"\n'
+                'cat > "$1" <<\'SH\'\n'
+                '#!/bin/bash\n'
+                '[[ "$1" == -m && "$2" == ocrmypdf ]] || exit 49\n'
+                '[[ "$*" == *"--plugin"* && "$*" == *"--ocr-engine none"* && "$*" == *"--jobs 1"* ]] || exit 49\n'
+                '[[ "$PDF_MAGIC_AI_EXTRACT_MODEL" == "custom-ocr:latest" ]] || exit 49\n'
+                'echo ai >> "$PDF_MAGIC_REVIEW_CHECKPOINT/ocr-calls"\n'
+                'cp "${@: -2:1}" "${@: -1}"\n'
+                'SH\n'
+                'chmod +x "$1"\n'
+            )
             (script.parent / "review.py").write_text(
                 "from pathlib import Path\n"
                 "import sys\n"
                 "if sys.argv[1] == '--check-ollama':\n"
                 "    assert sys.argv[2:] == []\n"
                 "    sys.exit(0)\n"
-                "assert sys.argv[4:] == ['--resume', '--extract-model', 'custom-ocr:latest', '--review-model', 'custom-review:latest']\n"
+                "assert sys.argv[4:] == ['--primary-extraction', '--extract-model', 'custom-ocr:latest', '--resume', '--extract-model', 'custom-ocr:latest', '--review-model', 'custom-review:latest']\n"
                 "checkpoint = Path(sys.argv[3])\n"
                 "if not checkpoint.exists():\n"
                 "    checkpoint.write_text('{\"page\":1}\\n')\n"
@@ -70,14 +85,14 @@ class OcrShellStartupTests(unittest.TestCase):
             first = subprocess.run(command, env=env, capture_output=True, text=True)
             self.assertEqual(first.returncode, 47, first.stderr)
             self.assertFalse(output.exists())
-            self.assertEqual((checkpoint / "ocr.pdf").read_bytes(), source.read_bytes())
+            self.assertEqual((checkpoint / "ai-ocr-v1.pdf").read_bytes(), source.read_bytes())
 
             second = subprocess.run(command, env=env, capture_output=True, text=True)
             self.assertEqual(second.returncode, 0, second.stderr)
             self.assertEqual(output.with_suffix(".txt").read_text(), "content\n")
             self.assertIn("Recognized word tokens: 1", second.stdout)
             self.assertEqual((directory / "renice-calls").read_text(), "renice\nrenice\n")
-            self.assertEqual((checkpoint / "ocr-calls").read_text(), "ocr\n")
+            self.assertEqual((checkpoint / "ocr-calls").read_text(), "ai\n")
             self.assertEqual(output.with_suffix(".review.jsonl").read_text(), '{"page":1}\n{"page":2}\n')
             self.assertEqual(source.read_bytes(), b"%PDF-1.7\noriginal")
 

@@ -13,7 +13,7 @@ export const aiReview = {
     { name: "output", label: "Review output", required: true, placeholder: "review-v1.jsonl", wide: true },
     { name: "pages", label: "Pages", placeholder: "1-10,14,20", help: "Leave blank to review every page." },
     { name: "dpi", label: "Render DPI", type: "number", min: 1, placeholder: "180" },
-    { name: "extractModel", label: "Extraction model", placeholder: "Selected reviewer" },
+    { name: "extractModel", label: "Extraction model", placeholder: "PaddleOCR-VL 1.8" },
     { name: "reviewModel", label: "Standard reviewer", placeholder: "Auto-detect installed vision model", help: "The recommended default is downloaded only when the server has no models." },
     { name: "advancedReviewModel", label: "Advanced reviewer", placeholder: "Optional second reviewer" },
     { name: "endpoint", label: "Ollama endpoint", placeholder: "Use OLLAMA_HOST" },

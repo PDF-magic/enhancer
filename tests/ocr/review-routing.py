@@ -88,7 +88,7 @@ def test_default_cli_discovers_two_installed_reviewers():
         config = review.parse_args()
     assert config.adaptive_review
     assert (config.review_model, config.advanced_review_model) == ("small:latest", "large:latest")
-    assert config.extract_model == "small:latest"
+    assert config.extract_model == review.PADDLEOCR_MODEL
 
 
 def test_single_installed_model_needs_no_second_model():
@@ -96,7 +96,8 @@ def test_single_installed_model_needs_no_second_model():
         review, "installed_vision_models", return_value=["custom:latest"]
     ):
         config = review.parse_args()
-    assert config.review_model == config.extract_model == "custom:latest"
+    assert config.review_model == "custom:latest"
+    assert config.extract_model == review.PADDLEOCR_MODEL
     assert not config.adaptive_review
     assert config.advanced_review_model is None
 
@@ -119,7 +120,8 @@ def test_empty_catalog_downloads_only_the_recommended_default():
         {"capabilities": ["vision"]},
     ]) as api:
         config = review.parse_args()
-    assert config.review_model == config.extract_model == review.DEFAULT_REVIEW_MODEL
+    assert config.review_model == review.DEFAULT_REVIEW_MODEL
+    assert config.extract_model == review.PADDLEOCR_MODEL
     assert config.advanced_review_model is None
     assert [call.args[1] for call in api.call_args_list] == ["tags", "tags", "pull", "tags", "show"]
     assert api.call_args_list[2].args[2] == {"model": review.DEFAULT_REVIEW_MODEL, "stream": False}
@@ -183,7 +185,8 @@ def test_explicit_model_never_implicitly_selects_another():
         review, "installed_vision_models"
     ) as discover:
         config = review.parse_args()
-    assert config.review_model == config.extract_model == "custom:latest"
+    assert config.review_model == "custom:latest"
+    assert config.extract_model == review.PADDLEOCR_MODEL
     assert not config.adaptive_review
     discover.assert_not_called()
 
@@ -222,3 +225,11 @@ def test_discovery_filters_text_and_cloud_models_and_uses_configured_endpoint():
         "http://custom:8000/api/show", "http://custom:8000/api/show",
     ]
     assert json.loads(send.call_args_list[1].args[0].data) == {"model": "large"}
+
+def test_primary_extraction_routes_normal_page_without_second_transcript():
+    config = args()
+    config.primary_extraction = True
+    with patch.object(review, "review_page", return_value=result("standard")) as run:
+        record = review.route_review(config, b"", 1, [block()], "")
+    assert record["review_route"] == "standard"
+    run.assert_called_once()
