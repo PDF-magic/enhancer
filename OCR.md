@@ -40,8 +40,12 @@ and apply the local AI review in one run:
 
 AI review uses the existing Ollama server. With no explicit model, Enhancer
 queries its installed models and selects a vision-capable model for both
-extraction and review. It does not download models, modify the server, or
-override model context, generation, thinking, or residency settings.
+extraction and review. Only if the server reports an entirely empty model
+catalog does Enhancer download the recommended default, `gemma4:26b`.
+Existing models (including text-only models) are never a reason to download a
+default. Explicit Ollama model selections are respected without substitution.
+Enhancer does not override model context, generation, thinking, or residency
+settings.
 Use `--extract-model MODEL` to select a different extractor, including
 [PaddleOCR-VL 1.8](https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.8)
 (`--extract-model PaddlePaddle/PaddleOCR-VL-1.8`), or `--review-model MODEL`
@@ -150,9 +154,17 @@ image encoding.
 
 ## Set up and run the local AI review
 
-Check your existing Ollama models with `./setup/ollama.sh`. Install any
-compatible model of your choice using Ollama if necessary; Enhancer does not
-pull models. For optional PaddleOCR extraction, run `./setup/paddleocr.sh` and
+If Ollama is not installed on the intended inference host, download it from
+[ollama.com/download](https://ollama.com/download). Open Ollama or run
+`ollama serve` before using AI review. A reachable server configured through
+`OLLAMA_HOST` or `--endpoint` needs no local Ollama installation. Ordinary
+non-AI OCR does not require Ollama.
+
+Check the configured server with `./setup/ollama.sh`. If it has no models,
+this downloads the recommended default; otherwise it leaves every installed
+model alone. If none of the existing models support vision, choose or install
+a compatible model yourself. AI review checks server availability before OCR.
+For optional PaddleOCR extraction, run `./setup/paddleocr.sh` and
 explicitly select `PaddlePaddle/PaddleOCR-VL-1.8`. Its runtime is set up
 automatically by the scan wrapper only when explicitly selected, and PaddleOCR
 downloads its weights on first use.

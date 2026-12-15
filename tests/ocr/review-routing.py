@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import urllib.error
 from io import BytesIO
 import pytest
 import importlib.util
@@ -77,10 +78,11 @@ def test_single_model_retains_existing_record_shape():
 
 
 BASE = ["review.py", "scan.pdf", "tags.json", "review.jsonl"]
+EXISTING = [{"name": "custom:latest"}]
 
 
 def test_default_cli_discovers_two_installed_reviewers():
-    with patch("sys.argv", BASE), patch.object(
+    with patch("sys.argv", BASE), patch.object(review, "model_catalog", return_value=EXISTING), patch.object(
         review, "installed_vision_models", return_value=["small:latest", "large:latest"]
     ):
         config = review.parse_args()
@@ -90,7 +92,7 @@ def test_default_cli_discovers_two_installed_reviewers():
 
 
 def test_single_installed_model_needs_no_second_model():
-    with patch("sys.argv", BASE), patch.object(
+    with patch("sys.argv", BASE), patch.object(review, "model_catalog", return_value=EXISTING), patch.object(
         review, "installed_vision_models", return_value=["custom:latest"]
     ):
         config = review.parse_args()
@@ -99,26 +101,85 @@ def test_single_installed_model_needs_no_second_model():
     assert config.advanced_review_model is None
 
 
-def test_empty_or_incompatible_catalog_reports_clear_error(capsys):
-    with patch("sys.argv", BASE), patch.object(review, "installed_vision_models", return_value=[]):
+def test_incompatible_nonempty_catalog_does_not_download(capsys):
+    with patch("sys.argv", BASE), patch.object(review, "model_api", side_effect=[
+        {"models": [{"name": "text-only"}]}, {"capabilities": ["completion"]},
+    ]) as api:
         with pytest.raises(SystemExit) as error:
             review.parse_args()
     assert error.value.code == 2
     assert "No suitable installed vision reviewer" in capsys.readouterr().err
+    assert [call.args[1] for call in api.call_args_list] == ["tags", "show"]
+
+
+def test_empty_catalog_downloads_only_the_recommended_default():
+    with patch("sys.argv", BASE), patch.object(review, "model_api", side_effect=[
+        {"models": []}, {"models": []}, {"status": "success"},
+        {"models": [{"name": review.DEFAULT_REVIEW_MODEL}]},
+        {"capabilities": ["vision"]},
+    ]) as api:
+        config = review.parse_args()
+    assert config.review_model == config.extract_model == review.DEFAULT_REVIEW_MODEL
+    assert config.advanced_review_model is None
+    assert [call.args[1] for call in api.call_args_list] == ["tags", "tags", "pull", "tags", "show"]
+    assert api.call_args_list[2].args[2] == {"model": review.DEFAULT_REVIEW_MODEL, "stream": False}
+
+
+def test_catalog_changed_before_bootstrap_does_not_download():
+    with patch.object(review, "model_api", return_value={"models": EXISTING}) as api:
+        assert review.bootstrap_empty_catalog("http://localhost/api/chat", []) == EXISTING
+    assert [call.args[1] for call in api.call_args_list] == ["tags"]
+
+
+@pytest.mark.parametrize("catalog", [{}, {"models": None}, {"models": [{}]}])
+def test_malformed_catalog_never_triggers_default(catalog, capsys):
+    with patch("sys.argv", BASE), patch.object(review, "model_api", return_value=catalog) as api:
+        with pytest.raises(SystemExit):
+            review.parse_args()
+    assert "invalid model catalog" in capsys.readouterr().err
+    assert [call.args[1] for call in api.call_args_list] == ["tags"]
+
+
+def test_unreachable_local_ollama_reports_install_and_start_instructions(capsys):
+    with patch("sys.argv", BASE + ["--review-model", "custom"]), patch.dict(
+        os.environ, {"OLLAMA_HOST": "127.0.0.1:11434"}
+    ), patch.object(review.urllib.request, "urlopen", side_effect=urllib.error.URLError("Connection refused")):
+        with pytest.raises(SystemExit):
+            review.parse_args()
+    message = capsys.readouterr().err
+    assert "https://ollama.com/download" in message
+    assert "ollama serve" in message
+
+
+def test_existing_remote_server_needs_no_local_cli(capsys):
+    with patch.object(review, "model_api", side_effect=[
+        {"models": EXISTING}, {"capabilities": ["vision"]},
+    ]) as api:
+        assert review.ollama_setup_command(["--setup-ollama", "--endpoint", "http://remote:1234/api/chat"]) == 0
+    assert [call.args[1] for call in api.call_args_list] == ["tags", "show"]
+    assert "custom:latest" in capsys.readouterr().out
+
+
+def test_explicit_model_on_empty_server_is_not_replaced():
+    with patch("sys.argv", BASE + ["--review-model", "custom"]), patch.object(
+        review, "model_api", return_value={"models": []}
+    ) as api:
+        assert review.parse_args().review_model == "custom"
+    assert [call.args[1] for call in api.call_args_list] == ["tags"]
 
 
 def test_cli_can_override_or_disable_adaptive_review():
-    with patch("sys.argv", BASE + ["--review-model", "custom", "--advanced-review-model", "hard"]):
+    with patch("sys.argv", BASE + ["--review-model", "custom", "--advanced-review-model", "hard"]), patch.object(review, "model_catalog", return_value=EXISTING):
         config = review.parse_args()
     assert (config.review_model, config.advanced_review_model) == ("custom", "hard")
-    with patch("sys.argv", BASE + ["--review-model", "custom", "--no-adaptive-review"]):
+    with patch("sys.argv", BASE + ["--review-model", "custom", "--no-adaptive-review"]), patch.object(review, "model_catalog", return_value=EXISTING):
         config = review.parse_args()
     assert config.review_model == "custom"
     assert config.advanced_review_model is None
 
 
 def test_explicit_model_never_implicitly_selects_another():
-    with patch("sys.argv", BASE + ["--review-model", "custom:latest"]), patch.object(
+    with patch("sys.argv", BASE + ["--review-model", "custom:latest"]), patch.object(review, "model_catalog", return_value=EXISTING), patch.object(
         review, "installed_vision_models"
     ) as discover:
         config = review.parse_args()
@@ -128,7 +189,7 @@ def test_explicit_model_never_implicitly_selects_another():
 
 
 def test_explicit_adaptive_mode_discovers_second_model():
-    with patch("sys.argv", BASE + ["--review-model", "custom", "--adaptive-review"]), patch.object(
+    with patch("sys.argv", BASE + ["--review-model", "custom", "--adaptive-review"]), patch.object(review, "model_catalog", return_value=EXISTING), patch.object(
         review, "installed_vision_models", return_value=["custom", "alternative"]
     ):
         config = review.parse_args()
@@ -136,7 +197,7 @@ def test_explicit_adaptive_mode_discovers_second_model():
 
 
 def test_endpoint_respects_environment_and_explicit_override():
-    with patch.dict(os.environ, {"OLLAMA_HOST": "ollama.local:12345"}):
+    with patch.dict(os.environ, {"OLLAMA_HOST": "ollama.local:12345"}), patch.object(review, "model_catalog", return_value=EXISTING):
         with patch("sys.argv", BASE + ["--review-model", "custom"]):
             assert review.parse_args().endpoint == "http://ollama.local:12345/api/chat"
         with patch("sys.argv", BASE + ["--review-model", "custom", "--endpoint", "https://other/api/chat"]):

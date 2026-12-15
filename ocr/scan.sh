@@ -53,6 +53,7 @@ if (( priority > 0 )); then
 fi
 metadata_options=()
 review_options=()
+ollama_endpoint_options=()
 extract_model=""
 ocr_mode=""
 ai_review=false
@@ -76,6 +77,7 @@ while [[ $# -gt 0 ]]; do
             fi
             review_options+=("$1" "$2")
             if [[ "$1" == --extract-model ]]; then extract_model=$2; fi
+            if [[ "$1" == --endpoint ]]; then ollama_endpoint_options=("$1" "$2"); fi
             if [[ "$1" == --advanced-review-model ]]; then ai_review=true; fi
             shift
             ;;
@@ -176,6 +178,10 @@ else
 fi
 
 review_python=("${tagger_python[@]}")
+if "$ai_review"; then
+    # Fail before OCR or optional extractor setup if the configured server is unavailable.
+    "${review_python[@]}" "$script_dir/review.py" --check-ollama ${ollama_endpoint_options[@]+"${ollama_endpoint_options[@]}"}
+fi
 if "$ai_review" && [[ "$extract_model" == "PaddlePaddle/PaddleOCR-VL-1.8" ]]; then
     printf 'PDF_MAGIC_PROGRESS paddleocr\n'
     /bin/bash "$repo_dir/setup/paddleocr.sh"
