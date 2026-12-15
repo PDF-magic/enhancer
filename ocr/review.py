@@ -24,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from ocr.punctuation import tilde_candidates
 from ocr.spelling import preserve_source_spellings
+from ocr.word_confidence import attach_word_evidence, raster_words
 
 
 DEFAULT_REVIEW_MODEL = "gemma4:26b"
@@ -532,9 +533,16 @@ def preserve_review_spellings(record: dict[str, object], blocks: list[dict[str, 
     by_id = {block["id"]: block for block in blocks}
     for decision in record["decisions"]:
         block = by_id[decision["id"]]
+        # Never accept recognizer scores supplied by a model response.
+        decision.pop("word_ocr", None)
+        decision.pop("preserved_spellings", None)
+        if "word_ocr" in block:
+            decision["word_ocr"] = block["word_ocr"]
         proposed = decision.get("text")
         if isinstance(proposed, str):
-            text, preserved = preserve_source_spellings(str(block["text"]), proposed)
+            text, preserved = preserve_source_spellings(
+                str(block["text"]), proposed, block.get("word_ocr"), decision.get("confidence")
+            )
             decision["text"] = text
             if preserved:
                 decision["preserved_spellings"] = preserved
@@ -618,7 +626,13 @@ def main() -> int:
                 image = render_page(args.pdf, page, image_path, args.dpi)
                 try:
                     visual_text = extract_visual_text(args, image, image_path)
+                    observed, word_status = raster_words(image_path)
+                    attach_word_evidence(by_page[page], observed, visual_text)
                     record = route_review(args, image, page, by_page[page], visual_text)
+                    record["word_ocr_engine"] = "tesseract-tsv"
+                    record["word_ocr_status"] = word_status
+                    if word_status != "ok":
+                        print(f"Page {page}: word confidence {word_status}; retaining uncertain spellings.", flush=True)
                 except OllamaRequestError as error:
                     raise SystemExit(f"Page {page}: {error}. Completed page reviews were saved.") from None
                 output.write(json.dumps(record, ensure_ascii=False) + "\n")

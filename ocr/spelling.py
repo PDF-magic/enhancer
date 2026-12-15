@@ -20,12 +20,30 @@ def spelling_distance(left: str, right: str) -> int:
     return min(row[-1], 3)
 
 
-def preserve_source_spellings(source: str, proposed: str) -> tuple[str, list[dict[str, str]]]:
+def supported_repair(original, replacement, evidence, review_confidence):
+    """Require a high-scoring, context-aligned raster word and specialist agreement."""
+    if type(review_confidence) not in (float, int) or not 0.98 <= review_confidence <= 1:
+        return False
+    if not isinstance(evidence, list):
+        return False
+    matches = [item for item in evidence if isinstance(item, dict)
+               and type(item.get("offset")) is int and item["offset"] == original.start()]
+    if len(matches) != 1:
+        return False
+    item = matches[0]
+    score = item.get("confidence")
+    return (item.get("source") == original.group()
+            and item.get("observed") == replacement.group()
+            and item.get("specialist") == replacement.group()
+            and type(score) in (int, float) and 0.95 <= score <= 1)
+
+
+def preserve_source_spellings(source: str, proposed: str, word_evidence=None,
+                              review_confidence=None) -> tuple[str, list[dict[str, str]]]:
     """Restore small spelling substitutions without trusting model confidence.
 
-    This deliberately also retains small genuine recognition errors. Without
-    independent evidence, a near-spelling change cannot distinguish those from
-    a printed typo. Punctuation, case, hyphen joining, and larger repairs remain
+    Without independent, context-aligned recognition evidence, a near-spelling
+    change cannot distinguish a genuine recognition error from a printed typo. Punctuation, case, hyphen joining, and larger repairs remain
     available to the reviewer.
     """
     original = list(WORD.finditer(source))
@@ -57,6 +75,15 @@ def preserve_source_spellings(source: str, proposed: str) -> tuple[str, list[dic
                 continue
             _, other = min(candidates)
             used.add(other)
+            # The replacement must also occupy the same local context in the
+            # proposed text; a matching word elsewhere is not corroboration.
+            same_context = (0 < index < len(before) - 1 and 0 < other < len(after) - 1
+                            and before[index - 1] == after[other - 1]
+                            and before[index + 1] == after[other + 1])
+            if same_context and supported_repair(
+                original[index], reviewed[other], word_evidence, review_confidence
+            ):
+                continue
             edits.append((reviewed[other].start(), reviewed[other].end(), original[index].group(), reviewed[other].group()))
     result = proposed
     for start, end, replacement, _ in sorted(edits, reverse=True):

@@ -570,7 +570,9 @@ def apply_review(
         punctuation_warning = tilde_change_warning(block.text, reviewed_text, decision)
         if punctuation_warning:
             return True, punctuation_warning
-        reviewed_text, preserved = preserve_source_spellings(block.text, reviewed_text)
+        reviewed_text, preserved = preserve_source_spellings(
+            block.text, reviewed_text, decision.get("word_ocr"), confidence
+        )
         missing_sensitive = [
             token for token in protected_tokens(block.text) if token not in reviewed_text
         ]

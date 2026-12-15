@@ -189,12 +189,36 @@ without spellchecking or adding `[sic]`. The AI may repair recognition errors
 when the image shows different characters, but an obvious intended spelling is
 not a reason to change the source. A deterministic guard restores small spelling
 substitutions (up to two character edits, or one for three-letter words) from
-the initial OCR, regardless of the model's confidence or claimed evidence.
-Preserved spellings are recorded in the review decisions. The same guard also
-runs when applying saved reviews. This conservative policy can retain small
-genuine recognition errors too; it cannot recover typos that the initial OCR
-already normalized or omitted. Layout cleanup and larger OCR repairs remain
-available to the reviewer.
+the initial OCR unless independent raster recognition and the specialist
+transcript corroborate the replacement. The reviewer renders each page and runs
+Tesseract TSV locally to collect actual per-word scores (0–1); they describe the
+observed raster word, not the original OCR engine's confidence or a calibrated
+probability. Each source word's original offset, observed word, score, and
+specialist word are recorded in the saved review's `word_ocr` field. Unique
+two-sided word context is required for alignment; ambiguous, missing, split,
+or unscored words cannot authorize corrections. A small correction requires
+exact agreement of the two recognizers, a Tesseract score of at least 0.95,
+and reviewer confidence of at least 0.98. Missing Tesseract, skipped extraction,
+and older reviews fall back to the conservative spelling guard. No model can
+supply its own OCR scores. Protected-token and punctuation checks still apply.
+Printed typos may still be normalized by multiple recognizers, so compare
+important passages with the scan; this policy cannot recover omitted text.
+Layout cleanup and larger OCR repairs remain available to the reviewer.
+
+### Compare historical OCR results
+
+Run the old and new OCR pipelines on the same scan with identical extraction
+and review settings. For a manually transcribed page or passage, compare the
+matching baseline and candidate text with:
+
+```sh
+python3 ocr/compare.py reference.txt baseline.txt candidate.txt
+```
+
+The comparison reports case- and punctuation-sensitive word errors and error
+rates against the transcription. Use reference text that retains printed
+typos exactly; do not use an OCR layer as ground truth. Compare like-for-like
+page ranges and keep source scans unchanged.
 
 Date-shaped OCR errors are also corrected during tagging: an `I`, `l`, or
 `|` in the day of an explicit written month/day/four-digit-year date (for
