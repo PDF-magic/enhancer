@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-from PIL import Image
+from PIL import Image, ImageDraw
 
 ocrmypdf = pytest.importorskip("ocrmypdf")
 from ocrmypdf import OcrClass
@@ -82,3 +82,23 @@ def test_ai_plugin_grafts_searchable_text_and_tagger_reads_it(tmp_path):
     assert "Primary AI text" in " ".join(
         block["text"] for block in json.loads(report.read_text())["blocks"]
     )
+
+
+def test_flattened_paragraph_uses_raster_line_positions(tmp_path):
+    image = tmp_path / "paragraph.png"
+    raster = Image.new("RGB", (600, 240), "white")
+    draw = ImageDraw.Draw(raster)
+    draw.rectangle((45, 35, 144, 54), fill="black")
+    draw.rectangle((160, 35, 259, 54), fill="black")
+    draw.rectangle((75, 105, 174, 124), fill="black")
+    raster.save(image)
+    with patch.object(plugin, "paddle_regions", return_value=[
+        ([20, 15, 550, 200], "First words Third")
+    ]), patch.dict(os.environ, {"PDF_MAGIC_AI_EXTRACT_MODEL": plugin.review.PADDLEOCR_MODEL}):
+        page, text = plugin.AiOcrEngine.generate_ocr(image, None)
+    assert text == "First words\nThird\n"
+    assert len(page.lines) == 2
+    assert len(page.words) == 3
+    assert page.lines[0].bbox == plugin.BoundingBox(45, 35, 260, 55)
+    assert page.lines[1].bbox == plugin.BoundingBox(75, 105, 175, 125)
+    assert page.words[2].bbox == plugin.BoundingBox(75, 105, 175, 125)
