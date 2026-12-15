@@ -26,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from ocr.metadata import apply_metadata, choose_source_url, local_user_name, source_details, visible_creator
 from ocr.punctuation import tilde_change_warning
+from ocr.spelling import preserve_source_spellings
 from ocr.dates import normalize_ocr_dates
 from ocr.order import (
     group_native_runs, reconstruct_reading_order,
@@ -569,6 +570,9 @@ def apply_review(
         punctuation_warning = tilde_change_warning(block.text, reviewed_text, decision)
         if punctuation_warning:
             return True, punctuation_warning
+        reviewed_text, preserved = preserve_source_spellings(
+            block.text, reviewed_text, decision.get("word_ocr"), confidence
+        )
         missing_sensitive = [
             token for token in protected_tokens(block.text) if token not in reviewed_text
         ]
@@ -579,6 +583,10 @@ def apply_review(
                 "sensitive text change rejected without 0.98 confidence and visual evidence",
             )
         block.text = re.sub(r"\s+", " ", reviewed_text).strip()
+        if preserved:
+            return True, "source spellings preserved: " + ", ".join(
+                f"{item['source']} (proposed {item['proposed']})" for item in preserved
+            )
     return True, None
 
 

@@ -24,6 +24,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from ocr.punctuation import tilde_candidates
+from ocr.spelling import preserve_source_spellings
+from ocr.word_confidence import attach_word_evidence, raster_words
 
 
 DEFAULT_REVIEW_MODEL = "gemma4:26b"
@@ -354,7 +356,10 @@ def extract_visual_text(args: argparse.Namespace, image: bytes, image_path: Path
     prompt = (
         "Transcribe this historical scanned page exactly. Preserve names, initials, "
         "punctuation, numbers, currency, percentages, table rows, and reading order. "
-        "Do not modernize spelling and do not infer obscured characters. Mark an "
+        "Preserve visibly printed misspellings, typographical errors, and grammatical "
+        "errors verbatim, even when the intended word is obvious. Do not spellcheck, "
+        "silently correct source typos, or add [sic]. Do not modernize spelling and "
+        "do not infer obscured characters. Mark an "
         "unreadable character with [?]. Return plain text only."
     )
     result = ollama_chat(args.endpoint, args.extract_model, prompt, image, "")
@@ -452,8 +457,6 @@ Rules:
   line-end hyphen only when the image clearly shows a split word.
 - A table title or all-caps cell is not automatically a section heading. Classify table
   captions, headers, rows, numeric columns, and dot leaders as table.
-- Preserve historical spelling. Correct an obvious OCR error only when visible evidence
-  supports the exact replacement.
 - Inspect every tilde_candidates entry against the image: word-internal '~' can be
   a misrecognized hyphen (for example self~regulatory). Replace it with '-' only
   when the image clearly shows a hyphen, with block confidence at least 0.98.
@@ -627,12 +630,38 @@ def escalation_reasons(record: dict[str, object], blocks: list[dict[str, object]
     return reasons
 
 
+def preserve_review_spellings(record: dict[str, object], blocks: list[dict[str, object]]) -> dict[str, object]:
+    """Guard final decisions by block ID after adaptive routing has evaluated raw proposals."""
+    by_id = {block["id"]: block for block in blocks}
+    for decision in record["decisions"]:
+        block = by_id[decision["id"]]
+        # Never accept recognizer scores supplied by a model response.
+        decision.pop("word_ocr", None)
+        decision.pop("preserved_spellings", None)
+        if "word_ocr" in block:
+            decision["word_ocr"] = block["word_ocr"]
+        proposed = decision.get("text")
+        if isinstance(proposed, str):
+            text, preserved = preserve_source_spellings(
+                str(block["text"]), proposed, block.get("word_ocr"), decision.get("confidence")
+            )
+            decision["text"] = text
+            if preserved:
+                decision["preserved_spellings"] = preserved
+                decision["notes"] = str(decision.get("notes", "")) + (
+                    " Source spelling guard retained: "
+                    + ", ".join(item["source"] for item in preserved)
+                    + ". Model correction claims do not override these spellings."
+                )
+    return record
+
+
 def route_review(args: argparse.Namespace, image: bytes, page: int,
                  blocks: list[dict[str, object]], visual_text: str) -> dict[str, object]:
     """Run one reviewer, or escalate once and discard the provisional review."""
     advanced = getattr(args, "advanced_review_model", None)
     if not advanced:
-        return review_page(args, image, page, blocks, visual_text)
+        return preserve_review_spellings(review_page(args, image, page, blocks, visual_text), blocks)
     reasons = difficulty_reasons(blocks, visual_text, args.review_similarity)
     if getattr(args, "primary_extraction", False):
         reasons = [reason for reason in reasons if reason not in ("missing-transcript", "ocr-disagreement", "protected-token-disagreement")]
@@ -647,13 +676,13 @@ def route_review(args: argparse.Namespace, image: bytes, page: int,
             reasons = escalation_reasons(record, blocks)
             if not reasons:
                 record.update(review_route="standard", review_reasons=[], review_attempts=attempted)
-                return record
+                return preserve_review_spellings(record, blocks)
     attempted.append(advanced)
     print(f"Page {page}: advanced review ({', '.join(reasons)}).", flush=True)
     advanced_args = argparse.Namespace(**{**vars(args), "review_model": advanced})
     record = review_page(advanced_args, image, page, blocks, visual_text)
     record.update(review_route="advanced", review_reasons=reasons, review_attempts=attempted)
-    return record
+    return preserve_review_spellings(record, blocks)
 
 
 def completed_pages(path: Path) -> set[int]:
@@ -729,7 +758,13 @@ def main() -> int:
                     # A primary AI text layer is already the extractor transcript.
                     # Do not run the extractor again or treat this as independent agreement.
                     visual_text = "" if args.primary_extraction else extract_visual_text(args, image, image_path)
+                    observed, word_status = raster_words(image_path)
+                    attach_word_evidence(by_page[page], observed, visual_text)
                     record = route_review(args, image, page, by_page[page], visual_text)
+                    record["word_ocr_engine"] = "tesseract-tsv"
+                    record["word_ocr_status"] = word_status
+                    if word_status != "ok":
+                        print(f"Page {page}: word confidence {word_status}; retaining uncertain spellings.", flush=True)
                 except OllamaRequestError as error:
                     raise SystemExit(f"Page {page}: {error}. Completed page reviews were saved.") from None
                 output.write(json.dumps(record, ensure_ascii=False) + "\n")
