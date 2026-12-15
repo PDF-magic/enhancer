@@ -1,0 +1,10 @@
+# Ordinary and deterministic regression dependencies; no AI model runtimes.
+ocrmypdf==17.15.1
+pikepdf
+Pillow
+pdfminer.six
+pypdfium2
+PyMuPDF
+pytest
+img2pdf
+playwright

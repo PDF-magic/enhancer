@@ -62,7 +62,9 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(status, 201)
         self.assertEqual(body["name"], "My Book.pdf")
         path = Path(body["path"])
-        self.assertEqual(path.parent, Path(self.temp.name))
+        # The server returns a canonical path; macOS /var aliases /private/var.
+        self.assertEqual(path.parent, Path(self.temp.name).resolve(strict=True))
+        self.assertEqual(path, path.resolve(strict=True))
         self.assertEqual(path.read_bytes(), payload)
 
     def test_uploads_never_overwrite_one_another(self):

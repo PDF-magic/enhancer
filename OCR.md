@@ -38,31 +38,48 @@ and apply the local AI review in one run:
 ./ocr/scan.sh SOURCE.pdf NEW-AI-OCR.pdf --force-ocr --ai-review
 ```
 
-[PaddleOCR-VL 1.8](https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.8)
-extracts page text locally. AI review uses adaptive Gemma reviewers through
-Ollama. Use `--extract-model MODEL` to choose an Ollama extractor or
-`--review-model MODEL` to choose the standard reviewer. Each model must
-support image input and the output format expected by its stage.
+AI-assisted OCR uses PaddleOCR-VL 1.8 to create the primary searchable text
+layer from page images and layout boxes. OCRmyPDF handles page rasterization
+and PDF grafting using Enhancer's custom AI recognition plugin, not Tesseract.
+Ollama then reviews the AI-produced blocks against the original page images.
+Ordinary OCR without `--ai-review` retains Tesseract. With no explicit reviewer,
+Enhancer discovers compatible installed Ollama models. Only if the server
+reports an entirely empty model catalog does Enhancer download the recommended
+default, `gemma4:26b`.
+Existing models (including text-only models) are never a reason to download a
+default. Explicit Ollama model selections are respected without substitution.
+Enhancer does not override model context, generation, thinking, or residency
+settings.
+The default extractor is [PaddleOCR-VL 1.8](https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.8).
+Use `--extract-model MODEL` for a different installed Ollama vision model
+capable of returning structured text and normalized layout boxes, or
+`--review-model MODEL` for a different reviewer. PaddleOCR supplies region
+boxes; within a multiline region, line and word positions are approximated
+from its text and region extent, not represented as exact model-detected
+word boxes. Reviewers must support structured JSON responses.
 
 ### Adaptive page review
 
-Install the bundled local reviewers and run AI review (adaptive by default):
+Use your existing Ollama installation:
 
 ```sh
 ./setup/ollama.sh
 ./ocr/scan.sh SOURCE.pdf NEW-AI-OCR.pdf --force-ocr --ai-review
 ```
 
-The standard reviewer is `gemma4:26b`, and the advanced reviewer is
-`gemma4:31b`. Both use their original Ollama model names. Enhancer supplies the
-same bundled evidence-preserving system prompt to every review request,
-including custom model overrides. Override either
-with `--review-model` or `--advanced-review-model`. Use `--no-adaptive-review`
-for a single reviewer; `--adaptive-review` remains accepted explicitly.
-Selecting `gemma4:31b` alone also uses that model for every page, unless a
-different advanced reviewer is explicitly supplied.
-The same options work with `ocr/review.py`. `--review-similarity` changes the
-minimum normalized transcript agreement (default 0.97).
+Automatic selection orders reported local vision models by installed size,
+using the smallest as the standard reviewer and the largest as the optional
+advanced reviewer. Size is only a rough resource proxy, not a quality rating.
+With only one compatible model, review uses that model throughout. Explicit
+`--review-model` selection uses a single reviewer unless `--adaptive-review`
+or `--advanced-review-model MODEL` is also provided. Use
+`--no-adaptive-review` to disable escalation. Older servers without capability
+metadata can be used by explicitly specifying compatible models.
+Enhancer supplies the same evidence-preserving system prompt to every reviewer.
+The same options work with `ocr/review.py`. The endpoint defaults to
+`OLLAMA_HOST` (or localhost:11434); `--endpoint URL` overrides it with a full
+Ollama chat URL. `--review-similarity` changes the minimum normalized transcript
+agreement (default 0.97).
 
 Pages with transcript disagreement, missing extraction, table blocks,
 possible overlapping columns, unreadable characters, ambiguous tildes, or
@@ -143,16 +160,24 @@ image encoding.
 
 ## Set up and run the local AI review
 
-Install the PaddleOCR runtime and the two Gemma reviewers:
+If Ollama is not installed on the intended inference host, download it from
+[ollama.com/download](https://ollama.com/download). Open Ollama or run
+`ollama serve` before using AI review. A reachable server configured through
+`OLLAMA_HOST` or `--endpoint` needs no local Ollama installation. Ordinary
+non-AI OCR does not require Ollama.
 
-```sh
-./setup/paddleocr.sh
-./setup/ollama.sh
-```
-
-The first AI review with PaddleOCR also sets up its runtime automatically.
-PaddleOCR downloads its weights on first use. The Ollama setup pulls the
-original model tags and includes DeepSeek OCR as an alternative extractor.
+Check the configured server with `./setup/ollama.sh`. If it has no models,
+this downloads the recommended default; otherwise it leaves every installed
+model alone. If none of the existing models support vision, choose or install
+a compatible model yourself. AI review checks server availability before OCR.
+The default PaddleOCR runtime and the isolated OCRmyPDF plugin environment
+are prepared automatically by the scan wrapper; PaddleOCR downloads its
+weights on first use. A custom Ollama extractor uses an isolated environment
+without PaddleOCR. Primary AI extraction runs once per page; the review
+pass uses the existing text blocks and page image without duplicating the
+extractor call. Transcript-agreement routing is only used when an independent
+extractor transcript is available. Versioned AI checkpoints cannot reuse
+legacy Tesseract output.
 The review instructions are bundled in `ocr/review-prompt.txt` and supplied
 with each structured review request. Advanced inference runs when routing
 requires it.
@@ -201,6 +226,10 @@ exact agreement of the two recognizers, a Tesseract score of at least 0.95,
 and reviewer confidence of at least 0.98. Missing Tesseract, skipped extraction,
 and older reviews fall back to the conservative spelling guard. No model can
 supply its own OCR scores. Protected-token and punctuation checks still apply.
+When primary AI extraction is enabled, the review pass deliberately does not
+repeat extraction; there is no independent specialist transcript in that mode.
+Raster scores alone cannot authorize small spelling substitutions, so the guard
+retains uncertain source spellings in that case.
 Printed typos may still be normalized by multiple recognizers, so compare
 important passages with the scan; this policy cannot recover omitted text.
 Layout cleanup and larger OCR repairs remain available to the reviewer.
@@ -239,7 +268,6 @@ in the tagging report's `review_warnings`. Older saved reviews that change a
 tilde need to be regenerated to supply this evidence. Accepted corrections are
 written to the derivative's paragraph `/ActualText`; page drawing instructions
 and the source PDF remain unchanged.
-
 
 ### Optional real-model OCR stress test
 

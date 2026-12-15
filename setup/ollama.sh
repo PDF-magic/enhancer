@@ -2,15 +2,12 @@
 
 set -euo pipefail
 
-if ! command -v ollama >/dev/null 2>&1; then
-    printf 'Ollama is not installed. Install it before running this setup.\n' >&2
+repo_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+if ! command -v python3 >/dev/null 2>&1; then
+    printf 'Python 3 is required to check Ollama; run %s/setup/python.sh first.\n' "$repo_dir" >&2
     exit 1
 fi
 
-# Install the specialist extractor and both local evidence-preserving reviewers.
-ollama pull deepseek-ocr:latest
-ollama pull gemma4:26b
-ollama pull gemma4:31b
-
-printf '%s\n' 'Installed the local OCR review models:'
-ollama list | grep -E '^(deepseek-ocr|gemma4:)' || true
+# Use the server API so an existing remote server works without a local CLI.
+# Only an empty model catalog permits a default model download.
+exec python3 "$repo_dir/ocr/review.py" --setup-ollama "$@"

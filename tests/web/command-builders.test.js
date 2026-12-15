@@ -91,3 +91,10 @@ test("AI review defaults to adaptive and supports explicit single review", () =>
   assert.equal(aiReview.build({ ...values, singleReviewer: true }), "python3 ocr/review.py ocr.pdf tags.json review.jsonl --no-adaptive-review");
   assert.throws(() => aiReview.build({ ...values, singleReviewer: true, advancedReviewModel: "custom" }), /Advanced reviewer requires/);
 });
+
+test("AI review forwards an explicit Ollama endpoint", () => {
+  assert.equal(aiReview.build({
+    pdf: "ocr.pdf", report: "tags.json", output: "review.jsonl",
+    endpoint: "http://ollama.local:12345/api/chat", reviewModel: "custom",
+  }), "python3 ocr/review.py ocr.pdf tags.json review.jsonl --review-model custom --endpoint http://ollama.local:12345/api/chat");
+});

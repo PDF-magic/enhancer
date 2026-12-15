@@ -4,7 +4,7 @@ set -euo pipefail
 
 usage() {
     cat <<'EOF'
-Usage: ./ocr/scan.sh INPUT.pdf [OUTPUT.pdf] [--skip-text|--force-ocr] [--ai-review] [--extract-model MODEL] [--review-model MODEL] [--adaptive-review|--no-adaptive-review] [--advanced-review-model MODEL] [--review-similarity FRACTION] [metadata options]
+Usage: ./ocr/scan.sh INPUT.pdf [OUTPUT.pdf] [--skip-text|--force-ocr] [--ai-review] [--extract-model MODEL] [--review-model MODEL] [--adaptive-review|--no-adaptive-review] [--advanced-review-model MODEL] [--review-similarity FRACTION] [--endpoint URL] [metadata options]
 
 Create a searchable, tagged PDF from an English-language scanned PDF. If
 OUTPUT.pdf is omitted, the output is written beside the input as
@@ -13,9 +13,9 @@ written beside the output for searching and review. OCR lines are grouped into
 logical paragraphs, and likely section headings are tagged as H1 or H2.
 Use --skip-text for mixed documents to preserve pages that already have text.
 Use --force-ocr to replace the text layer on every page, including existing OCR.
-Use --ai-review to apply local PaddleOCR-VL extraction and Ollama review afterward.
-Use --extract-model and --review-model to choose other models.
-AI review routes difficult pages to an advanced reviewer by default.
+Use --ai-review to extract with PaddleOCR-VL and review with installed Ollama models.
+Use --extract-model and --review-model to override either stage.
+AI review routes difficult pages to a second installed reviewer when available.
 Use --no-adaptive-review to use a single reviewer.
 Set PDF_MAGIC_PERFORMANCE=background, balanced, or maximum (default: background).
 Use --source-url URL to preserve the original document link in PDF metadata.
@@ -53,6 +53,7 @@ if (( priority > 0 )); then
 fi
 metadata_options=()
 review_options=()
+ollama_endpoint_options=()
 extract_model="PaddlePaddle/PaddleOCR-VL-1.8"
 ocr_mode=""
 ai_review=false
@@ -69,13 +70,14 @@ while [[ $# -gt 0 ]]; do
         --ai-review) ai_review=true ;;
         --adaptive-review) review_options+=("$1"); ai_review=true ;;
         --no-adaptive-review) review_options+=("$1") ;;
-        --extract-model|--review-model|--advanced-review-model|--review-similarity)
+        --extract-model|--review-model|--advanced-review-model|--review-similarity|--endpoint)
             if [[ $# -lt 2 || -z "$2" || "$2" == --* ]]; then
-                printf "Provide a model after %s.\n" "$1" >&2
+                printf "Provide a value after %s.\n" "$1" >&2
                 exit 2
             fi
             review_options+=("$1" "$2")
             if [[ "$1" == --extract-model ]]; then extract_model=$2; fi
+            if [[ "$1" == --endpoint ]]; then ollama_endpoint_options=("$1" "$2"); fi
             if [[ "$1" == --advanced-review-model ]]; then ai_review=true; fi
             shift
             ;;
@@ -139,7 +141,9 @@ if [[ ! -f "$tagger" ]]; then
     exit 1
 fi
 
-for command_name in ocrmypdf qpdf; do
+required_commands=(qpdf)
+if ! "$ai_review"; then required_commands+=(ocrmypdf); fi
+for command_name in "${required_commands[@]}"; do
     if ! command -v "$command_name" >/dev/null 2>&1; then
         printf 'Required command not found: %s\n' "$command_name" >&2
         printf 'Install the OCR tools with: brew install ocrmypdf\n' >&2
@@ -160,7 +164,7 @@ if [[ -e "$venv_python" || -L "$venv_python" ]]; then
 else
     # With no project venv, support preexisting Python and OCRmyPDF environments.
     tagger_python=(python3)
-    if ! "${tagger_python[@]}" -c 'import pikepdf' >/dev/null 2>&1; then
+    if ! "${tagger_python[@]}" -c 'import pikepdf' >/dev/null 2>&1 && command -v ocrmypdf >/dev/null 2>&1; then
         ocrmypdf_shebang=$(head -n 1 "$(command -v ocrmypdf)")
         if [[ "$ocrmypdf_shebang" == '#!'* ]]; then
             read -r -a tagger_python <<< "${ocrmypdf_shebang:2}"
@@ -176,10 +180,25 @@ else
 fi
 
 review_python=("${tagger_python[@]}")
-if "$ai_review" && [[ "$extract_model" == "PaddlePaddle/PaddleOCR-VL-1.8" ]]; then
-    printf 'PDF_MAGIC_PROGRESS paddleocr\n'
-    /bin/bash "$repo_dir/setup/paddleocr.sh"
-    review_python=("$repo_dir/.venv-paddleocr/bin/python")
+if "$ai_review"; then
+    # Fail before OCR or optional extractor setup if the configured server is unavailable.
+    "${review_python[@]}" "$script_dir/review.py" --check-ollama ${ollama_endpoint_options[@]+"${ollama_endpoint_options[@]}"}
+fi
+if "$ai_review"; then
+    if [[ "$extract_model" == "PaddlePaddle/PaddleOCR-VL-1.8" ]]; then
+        printf 'PDF_MAGIC_PROGRESS paddleocr\n'
+        /bin/bash "$repo_dir/setup/paddleocr.sh"
+        extraction_python="$repo_dir/.venv-paddleocr/bin/python"
+    else
+        extraction_python="$repo_dir/.venv-ai-ocr/bin/python"
+    fi
+    /bin/bash "$repo_dir/setup/ai-ocr.sh" "$extraction_python"
+    export PDF_MAGIC_AI_EXTRACT_MODEL="$extract_model"
+    if (( ${#ollama_endpoint_options[@]} > 0 )); then
+        export PDF_MAGIC_AI_ENDPOINT="${ollama_endpoint_options[1]}"
+    else
+        unset PDF_MAGIC_AI_ENDPOINT
+    fi
 fi
 
 input_pages=$(qpdf --warning-exit-0 --show-npages "$input")
@@ -200,10 +219,15 @@ ocr_target="$output"
 ocr_sidecar="$sidecar"
 resume_review=()
 if [[ -n "$checkpoint" ]]; then
-    ocr_pdf="$checkpoint/ocr.pdf"
+    # Versioned AI checkpoint: never reuse a former Tesseract text layer.
+    ocr_pdf="$checkpoint/ai-ocr-v1.pdf"
+    if [[ -f "$ocr_pdf" ]] && { [[ ! -f "$checkpoint/ai-extractor-v1" ]] || [[ "$(cat "$checkpoint/ai-extractor-v1")" != "$extract_model" ]]; }; then
+        printf 'AI OCR checkpoint belongs to a different extraction model; use a new checkpoint.\n' >&2
+        exit 1
+    fi
     ocr_target="$tagging_dir/ocr.pdf"
     ocr_sidecar="$tagging_dir/ocr.txt"
-    review_report="$checkpoint/review.jsonl"
+    review_report="$checkpoint/ai-review-v1.jsonl"
     resume_review=(--resume)
 fi
 
@@ -213,18 +237,33 @@ fi
 # text; other modes preserve source images. Optimization remains disabled.
 if [[ ! -f "$ocr_pdf" ]]; then
     printf 'PDF_MAGIC_PROGRESS ocr %s\n' "$input_pages"
-    ocrmypdf \
-        ${ocr_options[@]+"${ocr_options[@]}"} \
-        --language eng \
-        --output-type pdf \
-        --optimize 0 \
-        --oversample 300 \
-        --tesseract-thresholding adaptive-otsu \
-        --no-tesseract-downsample-large-images \
-        --sidecar "$ocr_sidecar" \
-        --no-overwrite \
-        "$input" \
-        "$ocr_target"
+    if "$ai_review"; then
+        # OCRmyPDF orchestrates rasterization and grafting; the explicit plugin
+        # supplies all recognized text and positions. No Tesseract recognition.
+        ai_mode=()
+        if [[ -n "$ocr_mode" ]]; then ai_mode+=("$ocr_mode"); fi
+        "$extraction_python" -m ocrmypdf \
+            --plugin "$script_dir/ai-ocr-plugin.py" --ocr-engine none \
+            --pdf-renderer fpdf2 --jobs 1 ${ai_mode[@]+"${ai_mode[@]}"} \
+            --language eng --output-type pdf --optimize 0 --oversample 300 \
+            --sidecar "$ocr_sidecar" --no-overwrite "$input" "$ocr_target"
+        if [[ -n "$checkpoint" ]]; then
+            printf '%s\n' "$extract_model" > "$checkpoint/ai-extractor-v1"
+        fi
+    else
+        ocrmypdf \
+            ${ocr_options[@]+"${ocr_options[@]}"} \
+            --language eng \
+            --output-type pdf \
+            --optimize 0 \
+            --oversample 300 \
+            --tesseract-thresholding adaptive-otsu \
+            --no-tesseract-downsample-large-images \
+            --sidecar "$ocr_sidecar" \
+            --no-overwrite \
+            "$input" \
+            "$ocr_target"
+    fi
     if [[ -n "$checkpoint" ]]; then
         mv -- "$ocr_target" "$ocr_pdf"
     fi
@@ -246,7 +285,7 @@ fi
 if "$ai_review"; then
     printf 'PDF_MAGIC_PROGRESS review %s\n' "$input_pages"
     "${review_python[@]}" "$script_dir/review.py" \
-        "$tagged_output" "$initial_report" "$review_report" ${resume_review[@]+"${resume_review[@]}"} ${review_options[@]+"${review_options[@]}"}
+        "$tagged_output" "$initial_report" "$review_report" --primary-extraction --extract-model "$extract_model" ${resume_review[@]+"${resume_review[@]}"} ${review_options[@]+"${review_options[@]}"}
     reviewed_output="$tagging_dir/reviewed.pdf"
     printf 'PDF_MAGIC_PROGRESS finalizing\n'
     "${tagger_python[@]}" "$tagger" \
