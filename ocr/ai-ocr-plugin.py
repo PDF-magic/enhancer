@@ -5,6 +5,7 @@ we estimate line/word subdivisions; no pixel-accurate word boxes are claimed.
 """
 from __future__ import annotations
 
+import io
 import json
 import math
 import os
@@ -61,37 +62,81 @@ def paddle_regions(image):
             and block.get("block_label") not in ("image", "chart")]
 
 
+def ollama_box_input(image, model, width, height):
+    """Return image bytes and the model's coordinate frame, not the PDF frame."""
+    family = model.rsplit("/", 1)[-1].split(":", 1)[0].lower()
+    if family not in ("qwen2.5vl", "qwen2.5-vl"):
+        return image.read_bytes(), 1000, 1000, "normalized 0–1000 image coordinates"
+
+    # Qwen2.5-VL grounds in resized input pixels, unlike Qwen2/Qwen3-VL.
+    # https://github.com/QwenLM/Qwen3-VL/issues/676
+    # Supply a patch-aligned raster within the usual vision pixel budget
+    # so the backend need not resize it again. Map back to the original page.
+    ratio = min(16, max(1 / 16, width / height))
+    frame_width = 28 * round(math.sqrt(1_000_000 * ratio) / 28)
+    frame_height = 28 * round(math.sqrt(1_000_000 / ratio) / 28)
+    with Image.open(image) as source:
+        raster = source.convert("RGB").resize(
+            (frame_width, frame_height), Image.Resampling.LANCZOS)
+        buffer = io.BytesIO()
+        raster.save(buffer, format="PNG")
+    return (buffer.getvalue(), frame_width, frame_height,
+            f"absolute image pixel coordinates (width {frame_width}, height {frame_height})")
+
+
 def ollama_regions(image, model, width, height):
+    pixels, frame_width, frame_height, coordinates = ollama_box_input(
+        image, model, width, height)
     endpoint = os.environ.get("PDF_MAGIC_AI_ENDPOINT") or review.ollama_endpoint()
     schema = {
         "type": "object",
         "properties": {"regions": {"type": "array", "items": {
             "type": "object",
             "properties": {"text": {"type": "string"}, "bbox": {
-                "type": "array", "items": {"type": "number", "minimum": 0, "maximum": 1000},
+                "type": "array", "items": {"type": "number", "minimum": 0,
+                                             "maximum": max(frame_width, frame_height)},
                 "minItems": 4, "maxItems": 4}},
             "required": ["text", "bbox"], "additionalProperties": False}}},
         "required": ["regions"], "additionalProperties": False,
     }
     prompt = ("Perform OCR on this page. Return every visible text region in reading order, "
               "with exact transcription and bounding box [left, top, right, bottom] "
-              "in normalized 0–1000 image coordinates, origin top left. Prefer separate "
+              f"in {coordinates}, origin top left. "
+              f"Require 0 <= left < right <= {frame_width} and "
+              f"0 <= top < bottom <= {frame_height}. Prefer separate "
               "lines when possible. Preserve numbers and punctuation. Do not invent text. "
               "Return an empty regions list only for a genuinely text-free page.")
-    raw = review.ollama_chat(endpoint, model, prompt, image.read_bytes(), schema,
-                             include_review_prompt=False)
+    for attempt in range(2):
+        raw = review.ollama_chat(endpoint, model, prompt, pixels, schema,
+                                 include_review_prompt=False)
+        try:
+            return parse_ollama_regions(raw, frame_width, frame_height, width, height)
+        except ValueError:
+            if attempt:
+                raise
+            # Do not guess coordinate units, discard text, or switch OCR engines.
+            prompt += (" Your previous response was invalid. Return the entire page again "
+                       "with four finite, ordered coordinates within the stated image bounds.")
+
+
+def parse_ollama_regions(raw, frame_width, frame_height, width, height):
     data = json.loads(raw)
-    regions = data["regions"]
-    if not isinstance(regions, list):
+    if not isinstance(data, dict) or not isinstance(data.get("regions"), list):
         raise ValueError("Ollama OCR did not return a regions list")
     result = []
-    for region in regions:
-        box = region["bbox"]
-        if len(box) != 4 or any(not isinstance(v, (int, float)) or not math.isfinite(v)
-                                or not 0 <= v <= 1000 for v in box):
-            raise ValueError("Invalid normalized Ollama OCR box")
-        result.append(([box[0]*width/1000, box[1]*height/1000,
-                        box[2]*width/1000, box[3]*height/1000], region["text"]))
+    for index, region in enumerate(data["regions"]):
+        if not isinstance(region, dict) or not isinstance(region.get("text"), str):
+            raise ValueError(f"Invalid Ollama OCR text in region {index}")
+        box = region.get("bbox")
+        if (not isinstance(box, list) or len(box) != 4
+                or any(type(v) not in (int, float) or not math.isfinite(v) for v in box)
+                or not (0 <= box[0] < box[2] <= frame_width
+                        and 0 <= box[1] < box[3] <= frame_height)):
+            raise ValueError(f"Invalid Ollama OCR box in region {index} "
+                             f"for coordinate frame {frame_width}x{frame_height}")
+        result.append(([box[0]*width/frame_width, box[1]*height/frame_height,
+                        box[2]*width/frame_width, box[3]*height/frame_height],
+                       region["text"]))
     return result
 
 
