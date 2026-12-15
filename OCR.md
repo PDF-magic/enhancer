@@ -239,3 +239,47 @@ in the tagging report's `review_warnings`. Older saved reviews that change a
 tilde need to be regenerated to supply this evidence. Accepted corrections are
 written to the derivative's paragraph `/ActualText`; page drawing instructions
 and the source PDF remain unchanged.
+
+
+### Optional real-model OCR stress test
+
+The ordinary CI suite replays measured historical evidence without downloading
+model weights. For a real comparison, run the opt-in stress harness on a machine
+with OCRmyPDF, qpdf, Tesseract, Ghostscript, the Enhancer dependencies, and a
+running local Ollama instance with the selected vision reviewers available.
+It invokes the actual scan pipeline twice on an identical page subset: baseline
+Tesseract OCR, then AI OCR with the configured extractor and reviewer(s). The
+default extractor is PaddleOCR-VL; explicit model overrides are supported.
+
+For the previously measured 1973 bound volume (PDF page 710, printed page 59):
+
+```sh
+python3 ocr/stress.py "/path/to/1973 Housing Proposals.pdf" \
+  --pages 710 --output-dir /tmp/ocr-stress-1973 \
+  --require-phrase "floundernig" \
+  --require-phrase "through consideration"
+```
+
+For the original July 1973 clearing-agency hearing, select the PDF page indices
+containing the printed anomalies and supply a hand-verified transcription of
+exactly those pages:
+
+```sh
+python3 ocr/stress.py "/path/to/1973 Reg of CAs and TAs.pdf" \
+  --pages 1-3 --output-dir /tmp/ocr-stress-clearing \
+  --reference /path/to/transcription-pages-1-3.txt
+```
+
+The page range above is illustrative, not a verified location of those typos.
+The scans themselves are not committed; see TODO.md for their source links and
+the measured volume's checksum. The existing embedded OCR is not ground truth
+and is not reused by the forced-OCR benchmark.
+
+The harness retains both derivative PDFs, sidecars, review JSONL, logs, and a
+results.json report with runtimes, source SHA-256, actual selected models,
+word-score coverage, and exact printed-phrase counts. With a manual reference,
+it additionally measures word errors and fails if AI review worsens them.
+It also fails on missing required phrases, absent review decisions, unreviewed
+blocks, or absent raster word scores. A phrase-only run is a targeted
+preservation check, not an accuracy benchmark. No model-heavy test runs on
+ordinary GitHub-hosted CI; CI tests the harness itself using simulated commands.
