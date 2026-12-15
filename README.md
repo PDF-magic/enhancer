@@ -211,11 +211,18 @@ directory dedicated to one book. All requested scans must succeed before the
 PDF is assembled; if access or loading fails, captures remain for resuming.
 Sign-in state is retained in the local `.internet-archive-browser` profile.
 
-### Commission concept-release comment references
+### Commission scraping and downloads
 
-`download/sec-comments.py` downloads the PDF and raw HTML submissions listed
-for a Commission file number. Public-comment PDFs, raw HTML comments, and meeting
-memoranda are stored in separate directories.
+Utilities for retrieving publicly available documents from the Commission's
+website for local research and reference.
+
+#### Public comment files
+
+`download/sec-comments.py` downloads PDF and HTML submissions listed for a
+Commission file number, including proposed rules, concept releases, and
+self-regulatory organization rule filings with supported comment indexes.
+Public-comment PDFs, raw HTML comments, and meeting memoranda are stored in
+separate directories.
 
 Set an identifying User-Agent locally and provide the file number:
 
@@ -226,10 +233,12 @@ python3 download/sec-comments.py S7-27-15
 
 If `SEC_USER_AGENT` is unset, the tool prompts for it in an interactive shell.
 Use `--dry-run` to inspect the files and classifications without downloading.
+Use `--index-url URL` to specify a comment index explicitly if its address
+cannot be inferred from the file number. Existing valid files are reused
+unless `--force` is supplied. Use an identifying User-Agent and respect the
+Commission's automated-access policies.
 
-Use this utility only for concept releases, not proposed rules.
-
-This tool is intended only to refresh local reference copies.
+This utility currently supports comment indexes, not arbitrary website crawling.
 
 ## Repository layout
 
@@ -238,6 +247,6 @@ Run CLI commands from the repository root. Source files are grouped by feature:
 - `export/` — book capture and PDF assembly.
 - `ocr/` — text recognition, tagging, metadata, reading order, and AI review.
 - `compression/` — lossless image compression and combined tagging.
-- `download/` — public comment downloads.
+- `download/` — Commission scraping and document downloads.
 - `setup/` — local Python and Ollama setup.
 - `tests/` — regressions grouped by feature and web UI.
