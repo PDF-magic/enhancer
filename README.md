@@ -6,7 +6,13 @@ combines conventional OCR, local AI-assisted recognition and review, PDF
 structure tagging, descriptive metadata, and compression without overwriting
 the source document.
 
+[Quick start](#quick-start) · [Web toolbench](#web-toolbench) · [PDF enhancement](#ocr-ai-recognition-and-pdf-enhancement) · [Additional tools](#additional-tools) · [OCR reference](OCR.md)
+
+---
+
 ## Quick start
+
+### 1. Install dependencies
 
 On macOS, install the PDF processing tools and initialize the isolated Python
 environment from the repository root:
@@ -16,19 +22,23 @@ brew install ocrmypdf qpdf
 ./setup/python.sh
 ```
 
-Choose the workflow that fits your document:
+### 2. Choose a workflow
 
 | Workflow | Command |
 | --- | --- |
-| Ordinary OCR and tagging | `./ocr/scan.sh SOURCE.pdf SEARCHABLE.pdf` |
-| AI OCR and review | `./ocr/scan.sh SOURCE.pdf REVIEWED.pdf --force-ocr --ai-review` |
-| Lossless compression and tagging | `./compression/tagged.sh SEARCHABLE.pdf COMPACT.pdf` |
-| Browser command builder | `npm run serve` |
+| [Ordinary OCR and tagging](#ordinary-ocr) | `./ocr/scan.sh SOURCE.pdf SEARCHABLE.pdf` |
+| [AI OCR and review](#ai-ocr-and-adaptive-review) | `./ocr/scan.sh SOURCE.pdf REVIEWED.pdf --force-ocr --ai-review` |
+| [Lossless compression and tagging](#lossless-compression-and-structure-tagging) | `./compression/tagged.sh SEARCHABLE.pdf COMPACT.pdf` |
+| [Browser command builder](#web-toolbench) | `npm run serve` |
 
-Ordinary OCR uses Tesseract and requires neither Ollama nor PaddleOCR. AI OCR
-requires a reachable Ollama server for review and prepares its own recognition
-environment. Book export and reference downloads are documented under
-[Additional tools](#additional-tools). For detailed OCR setup and options, see [OCR.md](OCR.md).
+> [!TIP]
+> Ordinary OCR uses Tesseract and requires neither Ollama nor PaddleOCR.
+> AI OCR requires a reachable Ollama server for review and prepares its own
+> recognition environment.
+
+Book export and reference downloads are documented under
+[Additional tools](#additional-tools). For detailed OCR setup and options, see
+[OCR.md](OCR.md).
 
 ## Web toolbench
 
@@ -43,17 +53,18 @@ The localhost Python web server streams an unmodified copy into
 No manual file path is needed for inputs. You can delete this ignored staging
 directory when the imports are no longer needed.
 
-The upload endpoint is bound to `127.0.0.1` and rejects cross-origin requests.
-The selected documents are staged on the computer running the local server. A static deployment (for example,
-Netlify) can display the toolbench but cannot provide this local upload
-endpoint. The interface still builds commands for Terminal; it does not
-execute PDF processing or Google Books captures itself.
+> [!NOTE]
+> The upload endpoint is bound to `127.0.0.1` and rejects cross-origin
+> requests. Selected documents are staged on the computer running the local
+> server. A static deployment (for example, Netlify) can display the toolbench
+> but cannot provide this local upload endpoint. The interface builds commands
+> for Terminal; it does not execute PDF processing or book captures itself.
 
 ```sh
 npm run serve
 ```
 
-Open `http://localhost:4173` in a browser. On macOS, **double-click
+Open [localhost:4173](http://localhost:4173) in a browser. On macOS, **double-click
 [`Launch PDF Magic.command`](Launch%20PDF%20Magic.command)** in Finder to start
 the local server and automatically open the site in your default browser.
 Alternatively, run `npm run open` from the repository root. If the
@@ -65,9 +76,6 @@ new server to localhost; leave its Terminal window open to keep the server runni
 The interface follows the system appearance by default. Use the **Dark mode /
 Light mode** button in the top-right corner to override it; the preference is
 saved in your browser.
-
-Run the frontend tests with `npm test`. Run the Python regressions with
-`python3 -m pytest` after installing pytest and the relevant tool dependencies.
 
 ## OCR, AI recognition, and PDF enhancement
 
@@ -96,13 +104,18 @@ Ollama review pass checks the recognized blocks against page images. Set
 
 Automatic review uses compatible installed vision models and can escalate
 challenging pages to an advanced reviewer. A single compatible model is
-sufficient; `--no-adaptive-review` disables escalation. The recommended
-`gemma4:26b` model is downloaded automatically only when the configured
-server reports an entirely empty model catalog. Existing models are not
-replaced. Use `OLLAMA_HOST` or `--endpoint URL` to select the inference server.
+sufficient; `--no-adaptive-review` disables escalation. Use `OLLAMA_HOST` or `--endpoint URL` to select the inference server.
 The AI workflow also writes a `.review.jsonl` report documenting review
-results, model choices, and routing reasons. Recognition and review remain
-heuristic; verify important text, dates, and numbers against the original scan.
+results, model choices, and routing reasons.
+
+> [!IMPORTANT]
+> The recommended `gemma4:26b` model is downloaded automatically only when
+> the configured server reports an entirely empty model catalog. Existing
+> models are not replaced.
+
+> [!WARNING]
+> Recognition and review remain heuristic. Verify important text, dates, and
+> numbers against the original scan.
 
 ### Lossless compression and structure tagging
 
@@ -113,23 +126,24 @@ heuristic; verify important text, dates, and numbers against the original scan.
 This workflow recompresses compatible image streams without changing decoded
 pixels, creates object streams, and applies structure tags. It verifies the
 before-and-after decoded image hashes and writes a `.compression.json` report
-and a `.tagging.json` report. It does not resample images or convert them to
-JPEG, so size reductions may be modest for already optimized documents.
-An optional third argument accepts a saved AI review JSONL file.
+and a `.tagging.json` report. An optional third argument accepts a saved AI review JSONL file.
+
+> [!NOTE]
+> Lossless compression does not resample images or convert them to JPEG,
+> so size reductions may be modest for already optimized documents.
 
 See the [OCR workflow](OCR.md) for detailed setup, adaptive review, retagging,
 and evidence-preservation behavior.
 
 ### Metadata and provenance
 
-Enhanced PDFs record **Author** (`/Author`, `dc:creator`) from recognizable
-signatures or large letterhead names, then existing author metadata, then the
-local user's full name or username. **Creator** (`/Creator`, `xmp:CreatorTool`) retains the original PDF Info and
-XMP values separately, even if they disagree or resemble an author name.
-**Producer** (`/Producer`, `pdf:Producer`) preserves the original value for
-each metadata format and appends `; PDF Magic Enhancer` once; if missing,
-it is `PDF Magic Enhancer`. Name detection uses the searchable text and
-is heuristic.
+| Metadata | Preservation and enhancement |
+| --- | --- |
+| **Author** (`/Author`, `dc:creator`) | Recognizable signatures or large letterhead names, then existing author metadata, then the local user's full name or username. |
+| **Creator** (`/Creator`, `xmp:CreatorTool`) | Retains original PDF Info and XMP values separately, even if they disagree or resemble an author name. |
+| **Producer** (`/Producer`, `pdf:Producer`) | Preserves each original value and appends `; PDF Magic Enhancer` once; if missing, uses `PDF Magic Enhancer`. |
+
+Name detection uses the searchable text and is heuristic.
 
 The OCR and compress-and-tag enhancement workflows accept optional `--title`,
 `--author`, `--description`, `--keywords` (alias `--tags`), `--publisher`,
@@ -146,7 +160,20 @@ when processing an enhanced local copy again.
 
 ### Enhancement performance
 
-Set `PDF_MAGIC_PERFORMANCE` to `background` (default), `balanced`, or `maximum` before running `ocr/scan.sh`. Background uses two OCR workers and lower CPU priority, while balanced uses four workers and moderately reduced priority. Both limit Tesseract to one thread per worker and allow time between successful Ollama requests (up to 30 or 5 seconds, respectively). Maximum retains automatic OCR parallelism and does not add delays. These profiles leave model selection, context windows, inference backend, and image resolution unchanged. They do not impose a hard GPU or memory limit or reconfigure the shared Ollama service.
+Set `PDF_MAGIC_PERFORMANCE` before running `ocr/scan.sh`:
+
+| Profile | Ordinary OCR workers | CPU priority | Delay between successful Ollama requests |
+| --- | --- | --- | --- |
+| `background` (default) | 2 | Lower | Up to 30 seconds |
+| `balanced` | 4 | Moderately reduced | Up to 5 seconds |
+| `maximum` | Automatic | Unchanged | None |
+
+Background and balanced limit Tesseract to one thread per worker. These
+profiles leave model selection, context windows, inference backend, and image
+resolution unchanged. They do not impose a hard GPU or memory limit or
+reconfigure the shared Ollama service.
+
+---
 
 ## Additional tools
 
@@ -197,10 +224,13 @@ waits for you before capturing anything:
 3. Return to the Terminal window where you ran the command and press **Enter**
    to start exporting. Keep the browser open while the export runs.
 
-Your login is saved for future runs. Only pages available to that reader
-session can be captured. The linked book has a restricted PDF download;
-this tool captures the reader rather than downloading that private file.
-Full-book export requires reader access to all scans.
+Your login is saved for future runs.
+
+> [!IMPORTANT]
+> Only pages available to that reader session can be captured. The linked book
+> has a restricted PDF download; this tool captures the reader rather than
+> downloading that private file. Full-book export requires reader access to
+> all scans.
 
 Captures default to `transformationof00seli-archive-pages/` and the PDF to
 `transformationof00seli.pdf`. Use `--output-dir` and `--output-pdf` to change
@@ -235,18 +265,35 @@ If `SEC_USER_AGENT` is unset, the tool prompts for it in an interactive shell.
 Use `--dry-run` to inspect the files and classifications without downloading.
 Use `--index-url URL` to specify a comment index explicitly if its address
 cannot be inferred from the file number. Existing valid files are reused
-unless `--force` is supplied. Use an identifying User-Agent and respect the
-Commission's automated-access policies.
+unless `--force` is supplied.
 
-This utility currently supports comment indexes, not arbitrary website crawling.
+> [!NOTE]
+> Use an identifying User-Agent and respect the Commission's automated-access
+> policies. This utility currently supports comment indexes, not arbitrary
+> website crawling.
 
-## Repository layout
+---
+
+## Development
+
+Run the frontend tests and Python regressions from the repository root after
+installing pytest and the relevant tool dependencies:
+
+```sh
+npm test
+python3 -m pytest
+```
+
+### Repository layout
 
 Run CLI commands from the repository root. Source files are grouped by feature:
 
-- `export/` — book capture and PDF assembly.
-- `ocr/` — text recognition, tagging, metadata, reading order, and AI review.
-- `compression/` — lossless image compression and combined tagging.
-- `download/` — Commission scraping and document downloads.
-- `setup/` — local Python and Ollama setup.
-- `tests/` — regressions grouped by feature and web UI.
+| Directory | Purpose |
+| --- | --- |
+| [`ocr/`](ocr/) | Text recognition, tagging, metadata, reading order, and AI review |
+| [`compression/`](compression/) | Lossless image compression and combined tagging |
+| [`export/`](export/) | Book capture and PDF assembly |
+| [`download/`](download/) | Commission scraping and document downloads |
+| [`web/`](web/) | Browser toolbench |
+| [`setup/`](setup/) | Local Python and Ollama setup |
+| [`tests/`](tests/) | Regressions grouped by feature and web UI |
