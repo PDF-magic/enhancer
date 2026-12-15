@@ -17,6 +17,7 @@ import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
 from collections import defaultdict
+from contextlib import closing
 from difflib import SequenceMatcher
 from functools import cache
 from pathlib import Path
@@ -312,25 +313,69 @@ def ollama_chat(
         time.sleep(delay)
 
 
-def render_page(pdf: Path, page: int, output: Path, dpi: int) -> bytes:
-    subprocess.run(
-        [
-            "gs",
-            "-q",
-            "-dSAFER",
-            "-dBATCH",
-            "-dNOPAUSE",
-            "-sDEVICE=pnggray",
-            f"-r{dpi}",
-            f"-dFirstPage={page}",
-            f"-dLastPage={page}",
-            f"-sOutputFile={output}",
-            str(pdf),
-        ],
-        check=True,
-    )
+class PageRenderError(RuntimeError):
+    """Neither renderer could produce a fresh image for this review page."""
+
+
+def read_rendered_png(output: Path) -> bytes:
+    from PIL import Image
+
+    with Image.open(output) as image:
+        if image.format != "PNG":
+            raise ValueError("renderer did not produce a PNG")
+        image.verify()
     return output.read_bytes()
 
+
+def render_with_pdfium(pdf: Path, page: int, output: Path, dpi: int) -> None:
+    try:
+        import pypdfium2 as pdfium
+    except ImportError as error:
+        raise RuntimeError("PDFium is unavailable; run setup/python.sh or install pypdfium2 "
+                           "in the review Python environment") from error
+
+    with pdfium.PdfDocument(pdf) as document:
+        with closing(document[page - 1]) as pdf_page:
+            with closing(pdf_page.render(scale=dpi / 72, grayscale=True)) as bitmap:
+                with bitmap.to_pil() as image:
+                    image.save(output, format="PNG")
+
+
+def render_page(pdf: Path, page: int, output: Path, dpi: int) -> bytes:
+    # The same temporary filename is reused for every page. Never accept a
+    # previous page or partial image after a renderer crashes.
+    output.unlink(missing_ok=True)
+    try:
+        subprocess.run(
+            [
+                "gs",
+                "-q",
+                "-dSAFER",
+                "-dBATCH",
+                "-dNOPAUSE",
+                "-sDEVICE=pnggray",
+                f"-r{dpi}",
+                f"-dFirstPage={page}",
+                f"-dLastPage={page}",
+                f"-sOutputFile={output}",
+                str(pdf),
+            ],
+            check=True,
+        )
+        return read_rendered_png(output)
+    except (OSError, subprocess.SubprocessError, ValueError, SyntaxError) as ghostscript_error:
+        output.unlink(missing_ok=True)
+        print(f"Page {page}: Ghostscript rendering failed ({ghostscript_error}); trying PDFium.",
+              flush=True)
+        try:
+            render_with_pdfium(pdf, page, output, dpi)
+            return read_rendered_png(output)
+        except Exception as pdfium_error:
+            output.unlink(missing_ok=True)
+            raise PageRenderError(
+                f"Ghostscript rendering failed: {ghostscript_error}; "
+                f"PDFium rendering failed: {pdfium_error}"
+            ) from pdfium_error
 
 @cache
 def paddleocr_pipeline():
@@ -753,8 +798,8 @@ def main() -> int:
                 if page in done or not by_page.get(page):
                     continue
                 wait_if_paused()
-                image = render_page(args.pdf, page, image_path, args.dpi)
                 try:
+                    image = render_page(args.pdf, page, image_path, args.dpi)
                     # A primary AI text layer is already the extractor transcript.
                     # Do not run the extractor again or treat this as independent agreement.
                     visual_text = "" if args.primary_extraction else extract_visual_text(args, image, image_path)
@@ -765,7 +810,7 @@ def main() -> int:
                     record["word_ocr_status"] = word_status
                     if word_status != "ok":
                         print(f"Page {page}: word confidence {word_status}; retaining uncertain spellings.", flush=True)
-                except OllamaRequestError as error:
+                except (OllamaRequestError, PageRenderError) as error:
                     raise SystemExit(f"Page {page}: {error}. Completed page reviews were saved.") from None
                 output.write(json.dumps(record, ensure_ascii=False) + "\n")
                 output.flush()
