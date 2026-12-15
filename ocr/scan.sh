@@ -183,6 +183,10 @@ review_python=("${tagger_python[@]}")
 if "$ai_review"; then
     # Fail before OCR or optional extractor setup if the configured server is unavailable.
     "${review_python[@]}" "$script_dir/review.py" --check-ollama ${ollama_endpoint_options[@]+"${ollama_endpoint_options[@]}"}
+    # Upgrade older project environments to include the independent review renderer.
+    if [[ "${review_python[0]}" == "$venv_python" ]] && ! "$venv_python" -c 'import pypdfium2, PIL' >/dev/null 2>&1; then
+        /bin/bash "$repo_dir/setup/python.sh"
+    fi
 fi
 if "$ai_review"; then
     if [[ "$extract_model" == "PaddlePaddle/PaddleOCR-VL-1.8" ]]; then

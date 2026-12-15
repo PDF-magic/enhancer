@@ -12,8 +12,8 @@ if [[ ! -x "$venv_python" ]]; then
     fi
     "$bootstrap_python" -m venv "$repo_dir/.venv"
 fi
-if ! "$venv_python" -c 'import pikepdf, PIL' >/dev/null 2>&1; then
-    "$venv_python" -m pip install --disable-pip-version-check pikepdf Pillow
+if ! "$venv_python" -c 'import pikepdf, PIL, pypdfium2' >/dev/null 2>&1; then
+    "$venv_python" -m pip install --disable-pip-version-check pikepdf Pillow pypdfium2
 fi
-"$venv_python" -c 'import pikepdf, PIL'
+"$venv_python" -c 'import pikepdf, PIL, pypdfium2'
 printf 'PDF Enhancer Python environment ready: %s\n' "$venv_python"
