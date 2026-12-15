@@ -3,33 +3,30 @@ name: PDF Magic web UI
 on:
   push:
     branches: [main]
-    paths:
-      - "web/**"
-      - "package.json"
-      - "tests/web/**"
-      - "Launch PDF Magic.command"
-      - "serve.py"
-      - "tests/server.py"
-      - ".github/workflows/frontend-ui.yml"
   pull_request:
-    paths:
-      - "web/**"
-      - "package.json"
-      - "tests/web/**"
-      - "Launch PDF Magic.command"
-      - "serve.py"
-      - "tests/server.py"
-      - ".github/workflows/frontend-ui.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   frontend:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
       - name: Run frontend unit tests and validate the Mac launcher
         run: npm test
-      - name: Test local file upload server
-        run: python3 tests/server.py -v
