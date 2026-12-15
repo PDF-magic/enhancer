@@ -66,16 +66,22 @@ def test_ai_plugin_grafts_searchable_text_and_tagger_reads_it(tmp_path):
         "module = importlib.util.module_from_spec(spec)\n"
         "spec.loader.exec_module(module)\n"
         "module.paddle_regions = lambda image: [([100, 200, 800, 260], 'Primary AI text')]\n"
+        "get_progressbar_class = module.get_progressbar_class\n"
         "@hookimpl(tryfirst=True)\n"
         "def get_ocr_engine(options):\n"
         "    return module.get_ocr_engine(options)\n"
     )
-    env = {**os.environ, "PDF_MAGIC_AI_EXTRACT_MODEL": plugin.review.PADDLEOCR_MODEL}
-    subprocess.run([sys.executable, "-m", "ocrmypdf", "--plugin", str(fixture),
-                    "--ocr-engine", "none", "--pdf-renderer", "fpdf2",
-                    "--rasterizer", "pypdfium", "--jobs", "1",
-                    "--output-type", "pdf", "--optimize", "0",
-                    str(source), str(output)], env=env, check=True)
+    env = {**os.environ, "PDF_MAGIC_AI_EXTRACT_MODEL": plugin.review.PADDLEOCR_MODEL,
+           "PDF_MAGIC_OCR_PROGRESS": "1"}
+    result = subprocess.run([sys.executable, "-m", "ocrmypdf", "--plugin", str(fixture),
+                             "--ocr-engine", "none", "--pdf-renderer", "fpdf2",
+                             "--rasterizer", "pypdfium", "--jobs", "1",
+                             "--output-type", "pdf", "--optimize", "0",
+                             str(source), str(output)], env=env,
+                            capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    markers = [line for line in result.stderr.splitlines() if line.startswith("PDF_MAGIC_PROGRESS")]
+    assert markers == ["PDF_MAGIC_PROGRESS ocr 1/1"]
     assert "Primary AI text" in " ".join(extract_text(output).split())
     subprocess.run([sys.executable, str(PLUGIN.with_name("tag.py")),
                     str(output), str(tagged), "--report", str(report)], check=True)
