@@ -31,11 +31,12 @@ jobs:
           sudo freshclam --stdout
       - name: Download ordinary dependencies without running their code
         run: |
-          python -m pip download --only-binary=:all: -r ci/requirements.txt --dest "$RUNNER_TEMP/wheels"
+          python -m pip download --only-binary=:all: "pip>=26.2" -r ci/requirements.txt --dest "$RUNNER_TEMP/wheels"
           clamscan --recursive --infected --max-filesize=1024M --max-scansize=1024M "$RUNNER_TEMP/wheels"
       - name: Install scanned wheels and check integrity
         run: |
           python -m venv .venv
+          .venv/bin/python -m pip install --no-index --find-links "$RUNNER_TEMP/wheels" --upgrade "pip>=26.2"
           .venv/bin/python -m pip install --no-index --find-links "$RUNNER_TEMP/wheels" -r ci/requirements.txt
           .venv/bin/python -m pip check
           .venv/bin/python ci/check-native-integrity.py
@@ -64,6 +65,10 @@ jobs:
           sudo freshclam --stdout
       - name: Provision actual AI environments
         run: |
+          python -m pip download --only-binary=:all: "pip>=26.2" --dest "$RUNNER_TEMP/pip-wheel"
+          clamscan --recursive --infected --max-filesize=1024M --max-scansize=1024M "$RUNNER_TEMP/pip-wheel"
+          python -m venv .venv-paddleocr
+          .venv-paddleocr/bin/python -m pip install --no-index --find-links "$RUNNER_TEMP/pip-wheel" --upgrade "pip>=26.2"
           bash setup/paddleocr.sh
           bash setup/ai-ocr.sh .venv-paddleocr/bin/python
           .venv-paddleocr/bin/python -m pip check
