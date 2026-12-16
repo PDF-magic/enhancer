@@ -1,7 +1,8 @@
 """Use AI recognition (not Tesseract) in OCRmyPDF's page/grafting pipeline.
 
 PaddleOCR-VL returns layout-region boxes and content. For multiline regions
-we estimate line/word subdivisions; no pixel-accurate word boxes are claimed.
+we recover line bands from the raster and estimate word subdivisions; no
+pixel-accurate word boxes are claimed.
 """
 from __future__ import annotations
 
@@ -140,7 +141,60 @@ def parse_ollama_regions(raw, frame_width, frame_height, width, height):
     return result
 
 
-def region_lines(regions, width, height):
+def raster_lines(image, box):
+    """Find horizontal ink bands without recognizing any additional text."""
+    x0, y0, x1, y1 = box
+    left, top = math.floor(x0), math.floor(y0)
+    crop = image.crop((left, top, math.ceil(x1), math.ceil(y1)))
+    # Use the region's median intensity as its background.
+    halfway = crop.width * crop.height / 2
+    count = 0
+    for background, frequency in enumerate(crop.histogram()):
+        count += frequency
+        if count >= halfway:
+            break
+    if background < 48:
+        return []
+    mask = crop.point(lambda value: 255 if value < background - 40 else 0)
+    pixels = mask.tobytes()
+    minimum = max(2, round(crop.width * 0.002))
+    bands = []
+    for y in range(crop.height):
+        if pixels[y*crop.width:(y+1)*crop.width].count(255) < minimum:
+            continue
+        if bands and y - bands[-1][1] <= 2:
+            bands[-1][1] = y + 1
+        else:
+            bands.append([y, y + 1])
+    result = []
+    for start, end in bands:
+        bounds = mask.crop((0, start, crop.width, end)).getbbox()
+        if bounds and end - start >= 3:
+            result.append((max(x0, left + bounds[0]), max(y0, top + start),
+                           min(x1, left + bounds[2]), min(y1, top + end)))
+    return result
+
+
+def wrap_to_bands(words, bands):
+    """Allocate recognized words by estimated character capacity of each line."""
+    weights = [(right-left)/(bottom-top) for left, top, right, bottom in bands]
+    lengths = [0]
+    for word in words:
+        lengths.append(lengths[-1] + len(word) + 1)
+    rows = []
+    start = 0
+    for index, weight in enumerate(weights[:-1]):
+        target = (lengths[-1] - lengths[start]) * weight / sum(weights[index:])
+        limit = len(words) - (len(bands) - index - 1)
+        end = min(range(start + 1, limit + 1),
+                  key=lambda stop: abs(lengths[stop] - lengths[start] - target))
+        rows.append(words[start:end])
+        start = end
+    rows.append(words[start:])
+    return rows
+
+
+def region_lines(regions, width, height, image=None):
     """Convert region boxes into ordered OCR line/word trees."""
     lines = []
     transcript = []
@@ -159,21 +213,29 @@ def region_lines(regions, width, height):
         rows = [row.split() for row in text.splitlines() if row.strip()]
         if not rows:
             continue
-        step = (y1-y0)/len(rows)
-        for i, words in enumerate(rows):
-            top, bottom = y0+i*step, y0+(i+1)*step
+        words_flat = [word for row in rows for word in row]
+        bands = raster_lines(image, (x0, y0, x1, y1)) if image is not None else []
+        if len(rows) <= len(bands) <= len(words_flat):
+            if len(bands) > len(rows):
+                rows = wrap_to_bands(words_flat, bands)
+        else:
+            # Preserve explicit model line breaks when raster evidence is unavailable.
+            step = (y1-y0)/len(rows)
+            bands = [(x0, y0+i*step, x1, y0+(i+1)*step)
+                     for i in range(len(rows))]
+        for words, (line_left, top, line_right, bottom) in zip(rows, bands):
             total = sum(len(word) for word in words) + len(words)-1
-            scale = (x1-x0)/total
+            scale = (line_right-line_left)/total
             offset = 0
             children = []
             for word in words:
-                left = x0+offset*scale
-                right = x0+(offset+len(word))*scale
+                left = line_left+offset*scale
+                right = line_left+(offset+len(word))*scale
                 children.append(OcrElement(ocr_class=OcrClass.WORD,
                     bbox=BoundingBox(left, top, right, bottom), text=word))
                 offset += len(word)+1
             lines.append(OcrElement(ocr_class=OcrClass.LINE,
-                bbox=BoundingBox(x0, top, x1, bottom), children=children))
+                bbox=BoundingBox(line_left, top, line_right, bottom), children=children))
             transcript.append(" ".join(words))
     return lines, "\n".join(transcript)
 
@@ -208,10 +270,11 @@ class AiOcrEngine(OcrEngine):
         with Image.open(input_file) as image:
             width, height = image.size
             dpi = image.info.get("dpi", (300, 300))[0]
+            grayscale = image.convert("L")
         model = os.environ.get("PDF_MAGIC_AI_EXTRACT_MODEL", review.PADDLEOCR_MODEL)
         regions = (paddle_regions(input_file) if model == review.PADDLEOCR_MODEL
                    else ollama_regions(input_file, model, width, height))
-        lines, text = region_lines(regions, width, height)
+        lines, text = region_lines(regions, width, height, grayscale)
         page = OcrElement(ocr_class=OcrClass.PAGE, bbox=BoundingBox(0, 0, width, height),
                           dpi=dpi, page_number=page_number, children=lines)
         return page, text + "\n" if text else ""
