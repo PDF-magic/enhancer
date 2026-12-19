@@ -123,3 +123,28 @@ def test_flattened_paragraph_uses_raster_line_positions(tmp_path):
     assert page.lines[0].bbox == plugin.BoundingBox(45, 35, 260, 55)
     assert page.lines[1].bbox == plugin.BoundingBox(75, 105, 175, 125)
     assert page.words[2].bbox == plugin.BoundingBox(75, 105, 175, 125)
+
+
+def test_flattened_drop_cap_does_not_join_the_first_three_lines(tmp_path):
+    image = tmp_path / "drop-cap.png"
+    raster = Image.new("RGB", (600, 260), "white")
+    draw = ImageDraw.Draw(raster)
+    draw.rectangle((40, 38, 103, 122), fill="black")
+    for index in range(6):
+        top = 35 + 35 * index
+        for x in range(135 if index < 3 else 40, 540, 44):
+            draw.rectangle((x, top, x + 31, top + 19), fill="black")
+    raster.save(image)
+    words = "It took a financial crisis to bring these different groups together They needed multiple printed lines of prose in the scan which the model returned on one line only"
+    with patch.object(plugin, "paddle_regions", return_value=[
+        ([35, 30, 575, 240], words)
+    ]), patch.dict(os.environ, {"PDF_MAGIC_AI_EXTRACT_MODEL": plugin.review.PADDLEOCR_MODEL}):
+        page, text = plugin.AiOcrEngine.generate_ocr(image, None)
+    assert text.split() == words.split()
+    assert len(page.lines) == 6
+    assert [(line.bbox.top, line.bbox.bottom) for line in page.lines] == [
+        (35 + 35 * index, 55 + 35 * index) for index in range(6)
+    ]
+    assert page.lines[0].bbox.left == 40
+    assert page.lines[1].bbox.left == page.lines[2].bbox.left == 135
+    assert page.lines[3].bbox.left == 40

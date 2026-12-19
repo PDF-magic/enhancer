@@ -77,6 +77,44 @@ def test_single_model_retains_existing_record_shape():
     run.assert_called_once()
 
 
+def test_missing_visual_evidence_gets_one_focused_retry():
+    source = block("Introduction. Invented text dated 1949.", "heading1")
+    source["protected_tokens"] = ["1949"]
+    previous = result("advanced", "Introduction", confidence=0.99)
+    previous["decisions"][0]["type"] = "heading1"
+    confirmed = {**previous["decisions"][0], "sensitive_change_evidence":
+                 "The heading shows only Introduction; the area below is blank."}
+    with patch.object(review, "review_page", return_value=previous), patch.object(
+        review, "review_blocks", return_value=[confirmed]
+    ) as second:
+        record = review.route_review(args(), b"scan", 11, [source], "")
+    assert record["review_model"] == "advanced"
+    assert record["protected_evidence_retry"] == {"confirmed": ["a"], "unresolved": []}
+    second.assert_called_once()
+    assert second.call_args.args[1:4] == (b"scan", 11, [source])
+    assert second.call_args.kwargs == {"verify_protected_changes": True}
+    assert record["decisions"][0]["sensitive_change_evidence"] == confirmed["sensitive_change_evidence"]
+
+
+@pytest.mark.parametrize("response", [None, "different text", "empty evidence", "unavailable"])
+def test_unconfirmed_protected_changes_stay_unresolved(response):
+    previous = result("single", "Unchanged heading", confidence=0.99)
+    config = argparse.Namespace(review_model="single")
+    candidate = {**previous["decisions"][0], "sensitive_change_evidence": "Visible scan detail."}
+    if response == "different text":
+        candidate["text"] = "Something else"
+    if response == "empty evidence":
+        candidate["sensitive_change_evidence"] = ""
+    with patch.object(review, "review_page", return_value=previous), patch.object(
+        review, "review_blocks", return_value=None if response is None else [candidate],
+        side_effect=review.OllamaRequestError("Unavailable") if response == "unavailable" else None,
+    ) as second:
+        record = review.route_review(config, b"scan", 11, [block()], "")
+    second.assert_called_once()
+    assert record["protected_evidence_retry"] == {"confirmed": [], "unresolved": ["a"]}
+    assert not record["decisions"][0]["sensitive_change_evidence"]
+
+
 BASE = ["review.py", "scan.pdf", "tags.json", "review.jsonl"]
 EXISTING = [{"name": "custom:latest"}]
 

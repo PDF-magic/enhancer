@@ -520,6 +520,9 @@ def protected_tokens(text: str) -> list[str]:
     )
 
 
+PROTECTED_CHANGE_WARNING = "sensitive text change rejected without 0.98 confidence and visual evidence"
+
+
 def apply_review(
     block: LogicalBlock,
     block_id: str,
@@ -576,12 +579,9 @@ def apply_review(
         missing_sensitive = [
             token for token in protected_tokens(block.text) if token not in reviewed_text
         ]
-        evidence = str(decision.get("sensitive_change_evidence", "")).strip()
-        if missing_sensitive and (confidence < 0.98 or not evidence):
-            return (
-                True,
-                "sensitive text change rejected without 0.98 confidence and visual evidence",
-            )
+        evidence = decision.get("sensitive_change_evidence")
+        if missing_sensitive and (confidence < 0.98 or not isinstance(evidence, str) or not evidence.strip()):
+            return True, PROTECTED_CHANGE_WARNING
         block.text = re.sub(r"\s+", " ", reviewed_text).strip()
         if preserved:
             return True, "source spellings preserved: " + ", ".join(
@@ -1382,6 +1382,12 @@ def main() -> int:
     print(f"Tagged OCR pages: {report['tagged_pages']}/{report['pages']}")
     print(f"Paragraphs: {report['paragraphs']}")
     print(f"Headings: {len(report['headings'])}")
+    rejected = [warning["id"] for warning in report["review_warnings"]
+                if warning["warning"] == PROTECTED_CHANGE_WARNING]
+    if rejected:
+        print("Warning: original OCR retained for protected changes without enough visual evidence "
+              f"({', '.join(rejected)}). Verify these blocks against the scan before quoting.",
+              file=sys.stderr)
     print("Heading detection is heuristic; review the JSON report against the scan.")
     return 0
 
