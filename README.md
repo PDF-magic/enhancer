@@ -97,8 +97,11 @@ sidecar (`.txt`), and a tagging report (`.tagging.json`).
 
 AI OCR uses PaddleOCR-VL 1.8 for primary recognition and layout extraction by
 default. OCRmyPDF handles rasterization and text-layer assembly through the
-custom recognition plugin rather than falling back to Tesseract. The separate
-Ollama review pass checks the recognized blocks against page images. Set
+custom recognition plugin. For merged or sloped text lines, optional Tesseract
+word positions can improve text selection when they match the AI transcript;
+Tesseract never supplies the exported words. If unavailable or unreliable, the
+plugin keeps its raster-based positions. The separate Ollama review pass checks
+the recognized blocks against page images. Set
 `--extract-model MODEL` to select a compatible Ollama vision extractor, or
 `--review-model MODEL` to select a reviewer explicitly.
 

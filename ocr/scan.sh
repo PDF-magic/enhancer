@@ -243,7 +243,7 @@ if [[ ! -f "$ocr_pdf" ]]; then
     printf 'PDF_MAGIC_PROGRESS ocr %s\n' "$input_pages"
     if "$ai_review"; then
         # OCRmyPDF orchestrates rasterization and grafting; the explicit plugin
-        # supplies all recognized text and positions. No Tesseract recognition.
+        # supplies all recognized text; corroborated positions can be layout-only.
         ai_mode=()
         if [[ -n "$ocr_mode" ]]; then ai_mode+=("$ocr_mode"); fi
         if [[ -n "${PDF_MAGIC_PAUSE_LEASE:-}" ]]; then
