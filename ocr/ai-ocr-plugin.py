@@ -11,6 +11,7 @@ import json
 import math
 import os
 import re
+import statistics
 import sys
 from html.parser import HTMLParser
 from pathlib import Path
@@ -141,6 +142,51 @@ def parse_ollama_regions(raw, frame_width, frame_height, width, height):
     return result
 
 
+def ink_bands(pixels, width, start, stop, left, minimum):
+    """Collect vertical runs of ink in a horizontal slice of the mask."""
+    bands = []
+    for y in range(start, stop):
+        if pixels[y*width+left:(y+1)*width].count(255) < minimum:
+            continue
+        if bands and y - bands[-1][1] <= 2:
+            bands[-1][1] = y + 1
+        else:
+            bands.append([y, y + 1])
+    return [(top, bottom) for top, bottom in bands if bottom - top >= 3]
+
+
+def split_initial_drop_cap(pixels, width, bands, minimum):
+    """Recover a first band merged by a tall initial in the left margin."""
+    if len(bands) < 3:
+        return None
+    top, bottom = bands[0]
+    typical = statistics.median(end - start for start, end in bands[1:])
+    if bottom - top < 2.25 * typical:
+        return None
+
+    # Look only in the body to the right of a potential initial. Do not
+    # replace the ordinary projection anywhere else in the paragraph.
+    inset = max(1, round(width * 0.16))
+    split = ink_bands(pixels, width, top, bottom, inset, minimum)
+    if not 2 <= len(split) <= 5:
+        return None
+    if any(not 0.55 * typical <= end - start <= 1.55 * typical for start, end in split):
+        return None
+    if split[0][0] - top > typical or bottom - split[-1][1] > typical:
+        return None
+
+    # Require real ink in the left slice in each newly exposed gap. This
+    # distinguishes a tall glyph bridging ordinary lines from a projection
+    # split caused just by cropping away short or indented text.
+    for (_, end), (start, _) in zip(split, split[1:]):
+        if not any(
+            pixels[y*width:y*width+inset].count(255) >= minimum
+            for y in range(end, start)
+        ):
+            return None
+    return split, inset
+
+
 def raster_lines(image, box):
     """Find horizontal ink bands without recognizing any additional text."""
     x0, y0, x1, y1 = box
@@ -158,20 +204,21 @@ def raster_lines(image, box):
     mask = crop.point(lambda value: 255 if value < background - 40 else 0)
     pixels = mask.tobytes()
     minimum = max(2, round(crop.width * 0.002))
-    bands = []
-    for y in range(crop.height):
-        if pixels[y*crop.width:(y+1)*crop.width].count(255) < minimum:
-            continue
-        if bands and y - bands[-1][1] <= 2:
-            bands[-1][1] = y + 1
-        else:
-            bands.append([y, y + 1])
+    bands = ink_bands(pixels, crop.width, 0, crop.height, 0, minimum)
+    segments = [(0, start, end) for start, end in bands]
+    initial = split_initial_drop_cap(pixels, crop.width, bands, minimum)
+    if initial is not None:
+        split, inset = initial
+        # Keep the initial in the first line's horizontal span; exclude
+        # its ink from subsequent lines' left bounds.
+        segments[:1] = [(0 if index == 0 else inset, start, end)
+                        for index, (start, end) in enumerate(split)]
     result = []
-    for start, end in bands:
-        bounds = mask.crop((0, start, crop.width, end)).getbbox()
-        if bounds and end - start >= 3:
-            result.append((max(x0, left + bounds[0]), max(y0, top + start),
-                           min(x1, left + bounds[2]), min(y1, top + end)))
+    for inset, start, end in segments:
+        bounds = mask.crop((inset, start, crop.width, end)).getbbox()
+        if bounds:
+            result.append((max(x0, left + inset + bounds[0]), max(y0, top + start),
+                           min(x1, left + inset + bounds[2]), min(y1, top + end)))
     return result
 
 

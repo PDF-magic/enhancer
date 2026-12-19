@@ -479,6 +479,7 @@ def review_blocks(
     visual_text: str,
     *,
     can_split: bool = False,
+    verify_protected_changes: bool = False,
 ) -> list[dict[str, object]] | None:
     compact_blocks = [
         {
@@ -530,6 +531,14 @@ Specialist visual transcript (may also contain errors):
 
 Blocks:
 {json.dumps(compact_blocks, ensure_ascii=False, separators=(',', ':'))}
+"""
+    if verify_protected_changes:
+        prompt += """
+This is a focused second visual check for a proposed change to protected text.
+Re-inspect each supplied block's position in the page image. If a protected
+token is absent, describe the printed text or blank space actually visible
+there in sensitive_change_evidence. Do not merely assert that OCR is wrong.
+If the image does not confirm the change, retain the provided source text.
 """
     expected = [str(block["id"]) for block in blocks]
     raw = ollama_chat(args.endpoint, args.review_model, prompt, image, decision_schema(expected), can_split=can_split)
@@ -701,12 +710,57 @@ def preserve_review_spellings(record: dict[str, object], blocks: list[dict[str, 
     return record
 
 
+def confirm_protected_changes(args: argparse.Namespace, image: bytes, page: int,
+                              blocks: list[dict[str, object]], visual_text: str,
+                              record: dict[str, object]) -> dict[str, object]:
+    """Retry missing evidence once, without bypassing the export guard."""
+    def has_evidence(decision: dict[str, object]) -> bool:
+        value = decision.get("sensitive_change_evidence")
+        return isinstance(value, str) and bool(value.strip())
+
+    by_id = {block["id"]: block for block in blocks}
+    targets = {
+        decision["id"]: decision for decision in record["decisions"]
+        if decision.get("type") != "noise"
+        and decision.get("confidence", 0) >= 0.98
+        and decision["text"].strip()
+        and not has_evidence(decision)
+        and any(token not in decision["text"]
+                for token in by_id[decision["id"]].get("protected_tokens", []) if token)
+    }
+    if not targets:
+        return record
+    pending = [block for block in blocks if block["id"] in targets]
+    try:
+        candidates = review_blocks(args, image, page, pending, visual_text,
+                                   verify_protected_changes=True)
+    except OllamaRequestError:
+        candidates = None
+    confirmed = {
+        decision["id"]: decision for decision in candidates or []
+        if decision["id"] in targets
+        and decision["confidence"] >= 0.98
+        and has_evidence(decision)
+        and decision["type"] == targets[decision["id"]]["type"]
+        and normalized_text(decision["text"]) == normalized_text(targets[decision["id"]]["text"])
+    }
+    record["decisions"] = [confirmed.get(decision["id"], decision) for decision in record["decisions"]]
+    record["protected_evidence_retry"] = {
+        "confirmed": list(confirmed),
+        "unresolved": [block["id"] for block in pending if block["id"] not in confirmed],
+    }
+    return record
+
+
 def route_review(args: argparse.Namespace, image: bytes, page: int,
                  blocks: list[dict[str, object]], visual_text: str) -> dict[str, object]:
     """Run one reviewer, or escalate once and discard the provisional review."""
     advanced = getattr(args, "advanced_review_model", None)
     if not advanced:
-        return preserve_review_spellings(review_page(args, image, page, blocks, visual_text), blocks)
+        record = review_page(args, image, page, blocks, visual_text)
+        return preserve_review_spellings(
+            confirm_protected_changes(args, image, page, blocks, visual_text, record), blocks
+        )
     reasons = difficulty_reasons(blocks, visual_text, args.review_similarity)
     if getattr(args, "primary_extraction", False):
         reasons = [reason for reason in reasons if reason not in ("missing-transcript", "ocr-disagreement", "protected-token-disagreement")]
@@ -727,7 +781,9 @@ def route_review(args: argparse.Namespace, image: bytes, page: int,
     advanced_args = argparse.Namespace(**{**vars(args), "review_model": advanced})
     record = review_page(advanced_args, image, page, blocks, visual_text)
     record.update(review_route="advanced", review_reasons=reasons, review_attempts=attempted)
-    return preserve_review_spellings(record, blocks)
+    return preserve_review_spellings(
+        confirm_protected_changes(advanced_args, image, page, blocks, visual_text, record), blocks
+    )
 
 
 def completed_pages(path: Path) -> set[int]:

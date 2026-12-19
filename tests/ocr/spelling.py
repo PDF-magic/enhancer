@@ -48,13 +48,15 @@ class SourceSpellingTests(unittest.TestCase):
         self.assertEqual(preserve_source_spellings("rednction", "reduction")[0], "rednction")
 
     def test_sensitive_changes_still_require_evidence(self):
-        block = tagger.LogicalBlock(0, 1, "Paid $650,000.", "P", "body", [])
-        _, warning = tagger.apply_review(block, "b1", {"b1": {
-            "type": "body", "text": "Paid $850,000.", "confidence": 0.99,
-            "sensitive_change_evidence": "",
-        }})
-        self.assertEqual(block.text, "Paid $650,000.")
-        self.assertIn("sensitive text change rejected", warning)
+        for evidence in ("", "   ", None, 123):
+            with self.subTest(evidence=evidence):
+                block = tagger.LogicalBlock(0, 1, "Paid $650,000.", "P", "body", [])
+                _, warning = tagger.apply_review(block, "b1", {"b1": {
+                    "type": "body", "text": "Paid $850,000.", "confidence": 0.99,
+                    "sensitive_change_evidence": evidence,
+                }})
+                self.assertEqual(block.text, "Paid $650,000.")
+                self.assertIn("sensitive text change rejected", warning)
 
 
 def test_final_review_preserves_spelling_by_id_after_routing():
@@ -85,7 +87,8 @@ def test_raw_protected_change_still_escalates_before_guard():
                 "confidence": 1.0, "notes": "", "sensitive_change_evidence": "", "tilde_corrections": []}],
                 "unreviewed_block_ids": []}
     config = argparse.Namespace(review_model="standard", advanced_review_model="advanced", review_similarity=0.97)
-    with patch.object(reviewer, "review_page", side_effect=[proposal("standard"), proposal("advanced")]) as run:
+    with patch.object(reviewer, "review_page", side_effect=[proposal("standard"), proposal("advanced")]) as run, \
+         patch.object(reviewer, "review_blocks", return_value=None):
         result = reviewer.route_review(config, b"", 1, blocks, "Mdember")
     assert run.call_count == 2
     assert "proposed-protected-change" in result["review_reasons"]
