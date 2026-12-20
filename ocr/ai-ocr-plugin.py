@@ -18,10 +18,11 @@ from pathlib import Path
 
 from PIL import Image
 from ocrmypdf import BoundingBox, OcrClass, OcrElement, hookimpl
+from ocrmypdf.models.ocr_element import Baseline
 from ocrmypdf.pluginspec import OcrEngine, OrientationConfidence
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from ocr import review
+from ocr import geometry, review
 
 
 class TableText(HTMLParser):
@@ -241,10 +242,31 @@ def wrap_to_bands(words, bands):
     return rows
 
 
-def region_lines(regions, width, height, image=None):
+def corroborated_line(entries):
+    """Use raster word rectangles and the fitted baseline, not its text."""
+    words, boxes = zip(*entries)
+    left, top = min(box[0] for box in boxes), min(box[1] for box in boxes)
+    right, bottom = max(box[2] for box in boxes), max(box[3] for box in boxes)
+    child = [OcrElement(ocr_class=OcrClass.WORD, bbox=BoundingBox(*box), text=word)
+             for word, box in entries]
+    baseline = None
+    if len(boxes) >= 3:
+        centers = [(box[0] + box[2]) / 2 for box in boxes]
+        if len(set(centers)) > 1:
+            bases = [box[3] - 0.2 * (box[3] - box[1]) for box in boxes]
+            slope, offset = statistics.linear_regression(centers, bases)
+            if abs(slope) <= 0.2:
+                baseline = Baseline(slope=slope, intercept=slope * left + offset - bottom)
+    return OcrElement(ocr_class=OcrClass.LINE, bbox=BoundingBox(left, top, right, bottom),
+                      baseline=baseline, children=child), " ".join(words)
+
+
+def region_lines(regions, width, height, image=None, *, image_path=None):
     """Convert region boxes into ordered OCR line/word trees."""
     lines = []
     transcript = []
+    observed = None
+    pending = []
     for box, text in regions:
         if not isinstance(text, str):
             raise ValueError("AI OCR text must be a string")
@@ -262,6 +284,21 @@ def region_lines(regions, width, height, image=None):
             continue
         words_flat = [word for row in rows for word in row]
         bands = raster_lines(image, (x0, y0, x1, y1)) if image is not None else []
+        pending.append(((x0, y0, x1, y1), rows, words_flat, bands))
+        if image_path is not None and observed is None and len(rows) == 1 and len(words_flat) >= 6 and bands:
+            heights = [bottom - top for _, top, _, bottom in bands]
+            if max(heights) >= (x1 - x0) * 0.07 or max(heights) > 1.8 * statistics.median(heights):
+                observed = geometry.page_words(image_path, (width, height))
+
+    for (x0, y0, x1, y1), rows, words_flat, bands in pending:
+        if observed and len(rows) == 1 and len(words_flat) >= 4:
+            matched = geometry.match_region((x0, y0, x1, y1), words_flat, observed, max(len(bands), len(rows)))
+            if matched:
+                for entries in matched:
+                    line, text = corroborated_line(entries)
+                    lines.append(line)
+                    transcript.append(text)
+                continue
         if len(rows) <= len(bands) <= len(words_flat):
             if len(bands) > len(rows):
                 rows = wrap_to_bands(words_flat, bands)
@@ -321,7 +358,7 @@ class AiOcrEngine(OcrEngine):
         model = os.environ.get("PDF_MAGIC_AI_EXTRACT_MODEL", review.PADDLEOCR_MODEL)
         regions = (paddle_regions(input_file) if model == review.PADDLEOCR_MODEL
                    else ollama_regions(input_file, model, width, height))
-        lines, text = region_lines(regions, width, height, grayscale)
+        lines, text = region_lines(regions, width, height, grayscale, image_path=input_file)
         page = OcrElement(ocr_class=OcrClass.PAGE, bbox=BoundingBox(0, 0, width, height),
                           dpi=dpi, page_number=page_number, children=lines)
         return page, text + "\n" if text else ""
