@@ -41,9 +41,9 @@ jobs:
       - name: Shell syntax and error-level lint
         run: |
           find ocr compression setup -name '*.sh' -print0 | xargs -0 -n1 bash -n
-          bash -n 'Launch PDF Magic.command'
+          bash -n 'launch-pdf-magic.command'
           find ocr compression setup -name '*.sh' -print0 | xargs -0 shellcheck --severity=error
-          shellcheck --severity=error 'Launch PDF Magic.command'
+          shellcheck --severity=error 'launch-pdf-magic.command'
       - name: Audit Python dependencies
         run: |
           python -m pip check

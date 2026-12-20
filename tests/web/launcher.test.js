@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 test("macOS launcher has valid shell syntax", () => {
-  execFileSync("bash", ["-n", "Launch PDF Magic.command"], {
+  execFileSync("bash", ["-n", "launch-pdf-magic.command"], {
     cwd: fileURLToPath(new URL("../../", import.meta.url)),
   });
 });

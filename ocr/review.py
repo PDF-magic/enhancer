@@ -26,7 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from ocr.punctuation import tilde_candidates
 from ocr.spelling import preserve_source_spellings
-from ocr.word_confidence import attach_word_evidence, raster_words
+from ocr.confidence import attach_word_evidence, raster_words
 
 
 DEFAULT_REVIEW_MODEL = "gemma4:26b"
