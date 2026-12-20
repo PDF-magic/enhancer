@@ -11,9 +11,9 @@ No PaddleOCR or Ollama downloads occur in routine jobs.
 Local commands (install Tesseract with English data, Ghostscript and qpdf
 first):
 
-    python -m pip install -r ci/requirements.txt
+    python -m pip install -r .github/ci/requirements.txt
     python -m playwright install chromium
-    python ci/run-tests.py
+    python .github/ci/run-tests.py
     npm test
 
 The strict discovery runner rejects empty runs, unexpected skips, collection

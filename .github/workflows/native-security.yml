@@ -22,7 +22,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python ci/check-native-binaries.py
+      - run: python .github/ci/check-native-binaries.py
       - name: Install malware scanner and refresh signatures
         run: |
           sudo apt-get update
@@ -31,15 +31,15 @@ jobs:
           sudo freshclam --stdout
       - name: Download ordinary dependencies without running their code
         run: |
-          python -m pip download --only-binary=:all: "pip>=26.2" -r ci/requirements.txt --dest "$RUNNER_TEMP/wheels"
+          python -m pip download --only-binary=:all: "pip>=26.2" -r .github/ci/requirements.txt --dest "$RUNNER_TEMP/wheels"
           clamscan --recursive --infected --max-filesize=1024M --max-scansize=1024M "$RUNNER_TEMP/wheels"
       - name: Install scanned wheels and check integrity
         run: |
           python -m venv .venv
           .venv/bin/python -m pip install --no-index --find-links "$RUNNER_TEMP/wheels" --upgrade "pip>=26.2"
-          .venv/bin/python -m pip install --no-index --find-links "$RUNNER_TEMP/wheels" -r ci/requirements.txt
+          .venv/bin/python -m pip install --no-index --find-links "$RUNNER_TEMP/wheels" -r .github/ci/requirements.txt
           .venv/bin/python -m pip check
-          .venv/bin/python ci/check-native-integrity.py
+          .venv/bin/python .github/ci/check-native-integrity.py
           clamscan --recursive --infected --max-filesize=1024M --max-scansize=1024M .venv
       - name: Audit resolved dependencies
         run: |
@@ -74,7 +74,7 @@ jobs:
           .venv-paddleocr/bin/python -m pip check
       - name: Verify and scan installed AI libraries
         run: |
-          .venv-paddleocr/bin/python ci/check-native-integrity.py
+          .venv-paddleocr/bin/python .github/ci/check-native-integrity.py
           clamscan --recursive --infected --max-filesize=1024M --max-scansize=1024M .venv-paddleocr
       - name: Audit resolved AI dependencies
         run: |
