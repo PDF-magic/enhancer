@@ -32,4 +32,4 @@ jobs:
           .venv-paddleocr/bin/python -m pip install PyMuPDF pypdfium2
           .venv-paddleocr/bin/python -m pip check
       - name: Recognize real fixture through the primary AI engine
-        run: .venv-paddleocr/bin/python ci/inference.py PaddlePaddle/PaddleOCR-VL-1.8
+        run: .venv-paddleocr/bin/python .github/ci/inference.py PaddlePaddle/PaddleOCR-VL-1.8

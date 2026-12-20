@@ -46,7 +46,7 @@ jobs:
           ollama pull qwen2.5vl:3b
           bash setup/ollama.sh
       - name: Recognize real fixture through custom extractor
-        run: .venv-ai-ocr/bin/python ci/inference.py qwen2.5vl:3b
+        run: .venv-ai-ocr/bin/python .github/ci/inference.py qwen2.5vl:3b
       - name: Ollama logs on failure
         if: failure()
         run: cat "$RUNNER_TEMP/ollama.log"

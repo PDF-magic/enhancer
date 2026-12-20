@@ -32,7 +32,7 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: ci/requirements.txt
+          cache-dependency-path: .github/ci/requirements.txt
       - name: Install native OCR dependencies (Linux)
         if: runner.os == 'Linux'
         run: |
@@ -45,7 +45,7 @@ jobs:
           brew install tesseract ghostscript qpdf
       - name: Install Python regression dependencies
         run: |
-          python -m pip install -r ci/requirements.txt
+          python -m pip install -r .github/ci/requirements.txt
           python -m pip check
           python -m ocrmypdf --version
           tesseract --version
@@ -57,7 +57,7 @@ jobs:
         if: runner.os == 'macOS'
         run: python -m playwright install chromium
       - name: Discover all Python regressions in existing environment
-        run: python ci/run-tests.py
+        run: python .github/ci/run-tests.py
       - name: Exercise clean and already-installed setup scripts
         run: |
           test ! -e .venv
@@ -67,4 +67,4 @@ jobs:
           .venv/bin/python -m pip check
           .venv/bin/python -c 'import pikepdf, PIL'
       - name: Ordinary OCR with the newly provisioned project environment
-        run: python ci/run-tests.py -k test_ordinary_ocr
+        run: python .github/ci/run-tests.py -k test_ordinary_ocr
