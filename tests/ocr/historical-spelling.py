@@ -7,7 +7,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from ocr.spelling import preserve_source_spellings
-from ocr.word_confidence import attach_word_evidence, parse_tsv
+from ocr.confidence import attach_word_evidence, parse_tsv
 
 
 # Tesseract 5.5.0, printed p. 59, 180 DPI, English. Only the two relevant

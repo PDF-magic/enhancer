@@ -4,7 +4,7 @@ import sys
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from ocr.word_confidence import attach_word_evidence, parse_tsv, raster_words
+from ocr.confidence import attach_word_evidence, parse_tsv, raster_words
 from ocr.spelling import preserve_source_spellings
 from ocr.compare import compare
 from ocr.dates import normalize_ocr_dates
@@ -22,7 +22,7 @@ def test_measured_scores_not_model_guesses():
            "5\t-1\tunknown\n5\t88\tself-regulatory\n5\tnan\tbroken\n")
     assert parse_tsv(tsv) == [("member", 0.975), ("unknown", None),
                               ("self", None), ("regulatory", None), ("broken", None)]
-    with patch("ocr.word_confidence.subprocess.run", side_effect=FileNotFoundError):
+    with patch("ocr.confidence.subprocess.run", side_effect=FileNotFoundError):
         assert raster_words("page.png") == ([], "unavailable: FileNotFoundError")
 
 

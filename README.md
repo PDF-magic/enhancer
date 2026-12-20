@@ -65,7 +65,7 @@ npm run serve
 ```
 
 Open [localhost:4173](http://localhost:4173) in a browser. On macOS, **double-click
-[`Launch PDF Magic.command`](Launch%20PDF%20Magic.command)** in Finder to start
+[`launch-pdf-magic.command`](launch-pdf-magic.command)** in Finder to start
 the local server and automatically open the site in your default browser.
 Alternatively, run `npm run open` from the repository root. If the
 upload-capable server is already listening on port 4173, the launcher opens

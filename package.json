@@ -5,6 +5,6 @@
   "scripts": {
     "test": "node --test tests/web/*.test.js",
     "serve": "python3 serve.py",
-    "open": "bash './Launch PDF Magic.command'"
+    "open": "bash './launch-pdf-magic.command'"
   }
 }
