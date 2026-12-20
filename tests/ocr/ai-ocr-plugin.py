@@ -160,13 +160,13 @@ def test_geometry_only_slope_preserves_paddle_tokens_and_calls_tsv_once():
         x, y = 40 + 88 * col, 120 + 28 * row - 9 * col
         box = x, y, x + 78, y + 18
         draw.rectangle(box, fill="black")
-        observed.append(((1, 1, row), plugin.line_geometry.key(word), box, 92.0))
+        observed.append(((1, 1, row), plugin.geometry.key(word), box, 92.0))
     # A dark mark crosses the gap, collapsing the full-width projection.
     draw.rectangle((32, 100, 39, 151), fill="black")
     words[0] = "THE"
     words[5] = "secand"
     region = [25, 75, 400, 195]
-    with patch.object(plugin.line_geometry, "page_words", return_value=observed) as tsv:
+    with patch.object(plugin.geometry, "page_words", return_value=observed) as tsv:
         lines, transcript = plugin.region_lines([(region, " ".join(words))] * 2, *raster.size, raster,
                                                  image_path="fixture.png")
     tsv.assert_called_once_with("fixture.png", raster.size)
@@ -181,7 +181,7 @@ def test_missing_tesseract_preserves_fallback_geometry():
     ImageDraw.Draw(raster).rectangle((45, 35, 144, 84), fill="black")
     region = ([20, 15, 550, 200], "First tokens would stay wholly as recognized")
     fallback = plugin.region_lines([region], *raster.size, raster)
-    with patch.object(plugin.line_geometry.subprocess, "run", side_effect=FileNotFoundError) as tsv:
+    with patch.object(plugin.geometry.subprocess, "run", side_effect=FileNotFoundError) as tsv:
         lines, text = plugin.region_lines([region], *raster.size, raster, image_path="fixture.png")
     tsv.assert_called_once()
     assert (lines, text) == fallback
@@ -190,7 +190,7 @@ def test_missing_tesseract_preserves_fallback_geometry():
 def test_unrelated_tsv_words_are_not_used_as_geometry():
     observed = [((1, 1, i // 2), word, (10 * i, 30 * (i // 2), 10 * i + 9, 30 * (i // 2) + 20), 99.0)
                 for i, word in enumerate("other data other data".split())]
-    assert plugin.line_geometry.match_region((0, 0, 100, 100), "only original OCR text".split(), observed, 1) == []
+    assert plugin.geometry.match_region((0, 0, 100, 100), "only original OCR text".split(), observed, 1) == []
 
 
 def test_cross_row_hyphen_and_terminal_note_keep_source_tokens():
@@ -200,12 +200,12 @@ def test_cross_row_hyphen_and_terminal_note_keep_source_tokens():
     for index, text in enumerate(rows):
         for i, word in enumerate(text.split()):
             box = (10 + 30 * i, 30 * index, 35 + 30 * i, 30 * index + 20)
-            observed.append(((1, 1, index), plugin.line_geometry.key(word), box, 95, word.endswith("-")))
-    matched = plugin.line_geometry.match_region((0, 0, 200, 100), recognized, observed, 1)
+            observed.append(((1, 1, index), plugin.geometry.key(word), box, 95, word.endswith("-")))
+    matched = plugin.geometry.match_region((0, 0, 200, 100), recognized, observed, 1)
     assert [[word for word, _ in entries] for entries in matched] == [recognized[:4], recognized[4:]]
     assert matched[0][-1][1] == observed[3][2]
     observed[3] = (*observed[3][:-1], False)
-    assert not plugin.line_geometry.match_region((0, 0, 200, 100), recognized, observed, 1)
+    assert not plugin.geometry.match_region((0, 0, 200, 100), recognized, observed, 1)
 
 
 @pytest.mark.parametrize("first", ["ulti-", "ra"])
@@ -216,12 +216,12 @@ def test_hyphen_anchors_and_inline_note_keep_source_text(first):
     for index, text in enumerate(raster_rows):
         for i, word in enumerate(text.split()):
             box = (10 + 30 * i, 30 * index, 35 + 30 * i, 30 * index + 20)
-            observed.append(((1, 1, index), plugin.line_geometry.key(word), box, 95, word.endswith("-")))
-    matched = plugin.line_geometry.match_region((0, 0, 250, 100), recognized, observed, 1)
+            observed.append(((1, 1, index), plugin.geometry.key(word), box, 95, word.endswith("-")))
+    matched = plugin.geometry.match_region((0, 0, 250, 100), recognized, observed, 1)
     assert [[word for word, _ in entries] for entries in matched] == [recognized[:6], recognized[6:]]
     unsafe = recognized.copy()
     unsafe[8] = "missing"
-    assert not plugin.line_geometry.match_region((0, 0, 220, 100), unsafe, observed, 1)
+    assert not plugin.geometry.match_region((0, 0, 220, 100), unsafe, observed, 1)
 
 
 def test_inline_superscript_with_one_article_at_corroborated_row_break():
@@ -230,8 +230,8 @@ def test_inline_superscript_with_one_article_at_corroborated_row_break():
     for index, text in enumerate(["Several other investors attended.", "large group joined the conversation last Thursday evening."]):
         for i, word in enumerate(text.split()):
             box = (10 + 30 * i, 30 * index, 35 + 30 * i, 30 * index + 20)
-            observed.append(((1, 1, index), plugin.line_geometry.key(word), box, 95, False))
-    matched = plugin.line_geometry.match_region((0, 0, 250, 100), recognized, observed, 1)
+            observed.append(((1, 1, index), plugin.geometry.key(word), box, 95, False))
+    matched = plugin.geometry.match_region((0, 0, 250, 100), recognized, observed, 1)
     assert [[word for word, _ in entries] for entries in matched] == [recognized[:8], recognized[8:]]
     recognized[7] = "missing"
-    assert not plugin.line_geometry.match_region((0, 0, 250, 100), recognized, observed, 1)
+    assert not plugin.geometry.match_region((0, 0, 250, 100), recognized, observed, 1)

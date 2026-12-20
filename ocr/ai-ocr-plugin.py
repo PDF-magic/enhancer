@@ -22,7 +22,7 @@ from ocrmypdf.models.ocr_element import Baseline
 from ocrmypdf.pluginspec import OcrEngine, OrientationConfidence
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from ocr import line_geometry, review
+from ocr import geometry, review
 
 
 class TableText(HTMLParser):
@@ -288,11 +288,11 @@ def region_lines(regions, width, height, image=None, *, image_path=None):
         if image_path is not None and observed is None and len(rows) == 1 and len(words_flat) >= 6 and bands:
             heights = [bottom - top for _, top, _, bottom in bands]
             if max(heights) >= (x1 - x0) * 0.07 or max(heights) > 1.8 * statistics.median(heights):
-                observed = line_geometry.page_words(image_path, (width, height))
+                observed = geometry.page_words(image_path, (width, height))
 
     for (x0, y0, x1, y1), rows, words_flat, bands in pending:
         if observed and len(rows) == 1 and len(words_flat) >= 4:
-            matched = line_geometry.match_region((x0, y0, x1, y1), words_flat, observed, max(len(bands), len(rows)))
+            matched = geometry.match_region((x0, y0, x1, y1), words_flat, observed, max(len(bands), len(rows)))
             if matched:
                 for entries in matched:
                     line, text = corroborated_line(entries)
